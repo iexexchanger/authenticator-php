@@ -1,0 +1,15 @@
+/vendor/
+/dist/
+/composer.lock
+/examples/playground/
+/tests/Integration/PlaygroundTest.php
+/.phpunit.cache/
+/.phpunit.result.cache
+/.phpstan.cache/
+/.php-cs-fixer.cache
+/.pint.cache
+/coverage/
+.env
+.env.*
+!.env.example
+.DS_Store

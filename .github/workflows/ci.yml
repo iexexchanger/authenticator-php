@@ -1,0 +1,44 @@
+name: PHP SDK
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@e8d43d139fbfbe401c32ef3a3a32e14075f20122
+        with:
+          php-version: '8.5'
+          extensions: intl, gd, ctype, iconv, dom, mbstring, phar, xml, xmlwriter
+          coverage: xdebug
+          tools: composer:v2
+
+      - name: Check the runtime-only installation
+        run: |
+          composer install --no-interaction --no-dev --prefer-dist
+          composer check-platform-reqs --no-dev
+          php tests/Consumer/without-qr.php
+
+      - name: Install development tools and the optional image backend
+        run: |
+          composer install --no-interaction --prefer-dist
+          composer check-platform-reqs
+          composer dump-autoload --optimize --strict-psr --strict-ambiguous
+
+      - name: Run package checks and verify the production ZIP
+        run: composer check
+
+      - name: Report executable line coverage
+        env:
+          XDEBUG_MODE: coverage
+        run: php vendor/bin/phpunit --coverage-text --only-summary-for-coverage-text

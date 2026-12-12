@@ -1,0 +1,89 @@
+{
+    "name": "iexexchanger/authenticator-php",
+    "description": "Offline OTP enrollment and verification for iEX Authenticator and compatible clients.",
+    "type": "library",
+    "require": {
+        "php": "^8.5",
+        "php-64bit": "*",
+        "ext-hash": "*",
+        "ext-intl": "*",
+        "ext-pcre": "*",
+        "ext-random": "*",
+        "paragonie/constant_time_encoding": "^3.1"
+    },
+    "require-dev": {
+        "bacon/bacon-qr-code": "^3.1",
+        "ext-ctype": "*",
+        "ext-gd": "*",
+        "ext-iconv": "*",
+        "ext-phar": "*",
+        "laravel/pint": "^1.29",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^13.0"
+    },
+    "suggest": {
+        "bacon/bacon-qr-code": "Required for the built-in PNG renderer (^3.1).",
+        "ext-gd": "Required for local PNG rendering.",
+        "ext-ctype": "Required by the local QR encoder.",
+        "ext-iconv": "Required by the local QR encoder."
+    },
+    "autoload": {
+        "psr-4": {
+            "IEXExchanger\\Authenticator\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "IEXExchanger\\Authenticator\\Tests\\": "tests/"
+        }
+    },
+    "archive": {
+        "exclude": [
+            "/*",
+            "/.*",
+            "!/composer.json",
+            "!/README.md",
+            "!/ARCHITECTURE.md",
+            "!/CHANGELOG.md",
+            "!/SECURITY.md",
+            "!/docs/migration.md",
+            "!/docs/quickstart.ru.md",
+            "!/src/*.php",
+            "!/src/**/*.php"
+        ]
+    },
+    "scripts": {
+        "test": "@php vendor/bin/phpunit --fail-on-empty-test-suite",
+        "test:core": "@php tests/Consumer/without-qr.php",
+        "analyse": "@php vendor/bin/phpstan analyse --no-progress",
+        "lint": "@php vendor/bin/pint --test src tests examples",
+        "examples": [
+            "@php examples/create-enrollment.php",
+            "@php examples/create-scan-challenge.php",
+            "@php examples/generate-recovery-codes.php",
+            "@php examples/parse-enrollment-uri.php",
+            "@php examples/render-qr-code.php",
+            "@php examples/verify-hotp.php",
+            "@php examples/verify-ocra-response.php",
+            "@php examples/verify-scan-response.php",
+            "@php examples/verify-text-codes.php",
+            "@php examples/verify-totp.php"
+        ],
+        "package": [
+            "@composer archive --format=zip --dir=dist --file=authenticator-php",
+            "@php tests/Consumer/check-archive.php"
+        ],
+        "check": [
+            "@composer validate",
+            "@test",
+            "@analyse",
+            "@lint",
+            "@examples",
+            "@package"
+        ]
+    },
+    "config": {
+        "allow-plugins": false,
+        "sort-packages": true
+    }
+}
