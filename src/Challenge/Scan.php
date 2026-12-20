@@ -45,19 +45,23 @@ final readonly class Scan
      * would make it ambiguous which service the device should accept.
      *
      * @param string $serviceId Exact service identifier, from 1 to 96 supported ASCII characters.
+     * @param string|null $searchDomain Optional hostname for local search. Omit for a standard link.
      *
      * @return Enrollment The Scan setup URI and the newly issued key.
      *
-     * @throws InvalidEnrollmentException If the service identifier cannot be represented exactly.
+     * @throws InvalidEnrollmentException If the label or optional search domain is invalid.
      * @throws CodeGenerationException If the operating system cannot generate the key.
      */
-    public function enroll(#[\SensitiveParameter] string $serviceId): Enrollment
-    {
+    public function enroll(
+        #[\SensitiveParameter] string $serviceId,
+        #[\SensitiveParameter] ?string $searchDomain = null,
+    ): Enrollment {
         return new Enrollment(
             profile: $this->profile(),
             secret: $this->generateSecret(),
             issuer: null,
             label: $serviceId,
+            searchDomain: $searchDomain,
         );
     }
 
@@ -263,15 +267,18 @@ final readonly class Scan
      * @see self::enroll()
      *
      * @param string $serviceId Exact service identifier, from 1 to 96 supported ASCII characters.
+     * @param string|null $searchDomain Optional hostname for local search. Omit for a standard link.
      *
      * @return Enrollment The Scan setup URI and the newly issued key.
      *
-     * @throws InvalidEnrollmentException If the service identifier cannot be represented exactly.
+     * @throws InvalidEnrollmentException If the label or optional search domain is invalid.
      * @throws CodeGenerationException If the operating system cannot generate the key.
      */
-    public function createEnrollment(#[\SensitiveParameter] string $serviceId): Enrollment
-    {
-        return $this->enroll($serviceId);
+    public function createEnrollment(
+        #[\SensitiveParameter] string $serviceId,
+        #[\SensitiveParameter] ?string $searchDomain = null,
+    ): Enrollment {
+        return $this->enroll($serviceId, $searchDomain);
     }
 
     /**

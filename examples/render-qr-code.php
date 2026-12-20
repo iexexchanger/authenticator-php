@@ -9,6 +9,7 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 $registration = Authenticator::totp()->enroll(
     issuer: 'Example',
     accountName: 'demo@example.test',
+    searchDomain: 'login.example.test',
 );
 
 // The built-in PNG renderer requires bacon/bacon-qr-code, GD, Iconv and Ctype.

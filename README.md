@@ -16,7 +16,7 @@ Run these commands in the application that will use the SDK.
 
 ```sh
 composer config repositories.iex-authenticator git https://github.com/iexexchanger/authenticator-php.git
-composer require 'iexexchanger/authenticator-php:^0.2'
+composer require 'iexexchanger/authenticator-php:^1.0'
 ```
 
 For an existing v0.1.0 integration, read the [migration guide](docs/migration.md)
@@ -96,10 +96,35 @@ Keep the pending secret and profile in protected application storage, then verif
 submitted code with that same key before enabling the credential. Calling `enroll()` again
 would invalidate the relationship with the first QR image.
 
+### Optional search domain
+
+The SDK accepts `searchDomain: 'login.example.test'` as the last named argument
+to `enroll()` or `createEnrollment()` on all six credential modules. Use a bare hostname
+with at least two labels. Unicode names are converted to IDNA ASCII. URLs, credentials, ports,
+IP addresses and empty strings raise `InvalidEnrollmentException`.
+
+The SDK appends `&iex_domain=login.example.test` to the enrollment URI before rendering.
+Anyone reading the QR can read the domain. iEX Authenticator 1.0 stores it separately
+for local search and hides it from the code list. It carries no proof of site ownership
+and grants no AutoFill permissions. Omit the argument or use `null` for the original format,
+including when a client might reject an unknown parameter.
+
 For an optional local PNG, install `bacon/bacon-qr-code:^3.1` and enable GD with PNG support,
 Ctype and Iconv. Call `Authenticator::qr()->renderPng($setupUri)` to obtain image bytes.
 A custom local renderer can be supplied as `Authenticator::qr(renderer: $renderer)`.
 The built-in encoder loads only on the rendering path.
+
+### Encrypted setup for iEX Authenticator 1.0
+
+Call `Authenticator::encryptedEnrollment($registration, unixSeconds: $now)` with the
+pending registration and trusted server time. Render `$packet->qr` locally. Deliver
+`$packet->unlockKey()` separately over an authenticated channel. Keep both out of logs.
+This opt-in format needs PHP Sodium. Other readers should receive the ordinary enrollment URI.
+
+Require the first valid code and atomically consume the pending registration before
+`$packet->expiresAt` (five minutes). Retire the pending secret on cancellation or timeout.
+The offline client checks its clock. Anyone holding both values can still decrypt the
+original secret later. See the [example](examples/encrypted-enrollment.php).
 
 ## Choose a profile
 
@@ -209,7 +234,7 @@ composer check
 ```
 
 `composer check` validates the manifest, runs PHPUnit, PHPStan at level `max`, Pint in check
-mode and all ten examples, then builds and verifies the [production archive](#production-archive).
+mode and all eleven examples, then builds and verifies the [production archive](#production-archive).
 The test suite uses public RFC and synthetic iEX [fixtures](tests/Fixtures/README.md) and
 runs independently of the mobile checkout.
 

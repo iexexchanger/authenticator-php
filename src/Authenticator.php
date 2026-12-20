@@ -6,7 +6,11 @@ namespace IEXExchanger\Authenticator;
 
 use IEXExchanger\Authenticator\Challenge\Ocra;
 use IEXExchanger\Authenticator\Challenge\Scan;
+use IEXExchanger\Authenticator\Enrollment\EncryptedEnrollment;
+use IEXExchanger\Authenticator\Enrollment\Enrollment;
 use IEXExchanger\Authenticator\Enrollment\EnrollmentUriParser;
+use IEXExchanger\Authenticator\Exception\CodeGenerationException;
+use IEXExchanger\Authenticator\Exception\InvalidEnrollmentException;
 use IEXExchanger\Authenticator\Exception\InvalidProfileException;
 use IEXExchanger\Authenticator\Otp\Hotp;
 use IEXExchanger\Authenticator\Otp\LetterCodes;
@@ -156,6 +160,24 @@ final readonly class Authenticator
     public static function secrets(): SecretFactory
     {
         return new SecretFactory();
+    }
+
+    /**
+     * Protect a pending registration for a mobile client supporting encrypted enrollment.
+     *
+     * @param Enrollment $enrollment Original pending credential, retained by the issuing service.
+     * @param int $unixSeconds Trusted server issue time. The host enforces expiry and one-time confirmation.
+     *
+     * @return EncryptedEnrollment A QR payload and an independent key to deliver through separate channels.
+     *
+     * @throws InvalidEnrollmentException If the timestamp or encoded payload exceeds the format limits.
+     * @throws CodeGenerationException If secure issuance is unavailable.
+     */
+    public static function encryptedEnrollment(
+        #[\SensitiveParameter] Enrollment $enrollment,
+        int $unixSeconds,
+    ): EncryptedEnrollment {
+        return new EncryptedEnrollment($enrollment, $unixSeconds);
     }
 
     /**

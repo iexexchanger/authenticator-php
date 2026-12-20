@@ -1,6 +1,12 @@
-# Migrating from v0.1.0
+# Migrating to v1.0.0
 
-[Install v0.2.0](../README.md#install-from-github) in the application that uses the SDK.
+From v0.2.0, existing calls remain valid. The new optional trailing searchDomain
+argument accepts a hostname and is omitted by default. The encrypted enrollment
+method requires PHP Sodium. Offer it only to clients supporting IEXSETUP1.
+
+## Upgrading from v0.1.0
+
+[Install v1.0.0](../README.md#install-from-github) in the application that uses the SDK.
 Applications can migrate one credential type at a time. The original call forms
 are still available.
 

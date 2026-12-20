@@ -22,6 +22,115 @@ final class EnrollmentTest extends TestCase
     private const string KEY = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
 
     /**
+     * Open PHP-issued encrypted setup with Sodium, independently of the renderer.
+     *
+     * @return void
+     */
+    public function testEncryptedEnrollmentKeepsTheUnlockKeySeparate(): void
+    {
+        $registration = Authenticator::totp()->enroll('Demo', 'alice', searchDomain: 'Пример.РФ');
+        self::assertSame('xn--e1afmkfd.xn--p1ai', $registration->searchDomain);
+        $packet = Authenticator::encryptedEnrollment($registration, unixSeconds: 1000);
+        $second = Authenticator::encryptedEnrollment($registration, unixSeconds: 1000);
+        self::assertSame(1300, $packet->expiresAt);
+        self::assertNotSame($packet->unlockKey(), $second->unlockKey());
+        $qr = $packet->qr->reveal();
+        self::assertStringStartsWith('IEXSETUP1:1000:', $qr);
+        self::assertStringNotContainsString($packet->unlockKey(), $qr);
+        self::assertStringNotContainsString($registration->secret->revealBase32(), $qr);
+        self::assertStringNotContainsString($packet->unlockKey(), print_r($packet, true));
+        self::assertStringNotContainsString($packet->unlockKey(), var_export($packet, true));
+        self::assertSame('"[REDACTED]"', json_encode($packet));
+        $key = sodium_base642bin($packet->unlockKey(), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING);
+        $data = sodium_base642bin(substr($qr, 15), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING);
+        $uri = sodium_crypto_aead_xchacha20poly1305_ietf_decrypt(
+            substr($data, 24),
+            'IEXSETUP1:1000:',
+            substr($data, 0, 24),
+            $key,
+        );
+        self::assertSame($registration->uri->reveal(), $uri);
+        self::assertStringStartsWith("\x89PNG", Authenticator::qr()->renderPng($packet->qr));
+        $this->expectException(InvalidEnrollmentException::class);
+        Authenticator::encryptedEnrollment($registration, PHP_INT_MAX);
+    }
+
+    /**
+     * Optional search metadata must survive issuance without changing profile or counter semantics.
+     *
+     * @return void
+     */
+    public function testSearchDomainIsOnlyAnOptionalEnrollmentHint(): void
+    {
+        $parser = Authenticator::enrollmentUris();
+        $totp = Authenticator::totp();
+        $plain = $totp->enroll('Example', 'demo');
+        self::assertNull($plain->searchDomain);
+        self::assertStringNotContainsString('iex_domain', $plain->uri->reveal());
+
+        $registrations = [
+            $totp->enroll('Example', 'demo', searchDomain: 'Login.Example.TEST'),
+            Authenticator::hotp()->enroll('Example', 'demo', 19, searchDomain: 'login.example.test'),
+            Authenticator::mixedCodes()->enroll('Example', 'demo', searchDomain: 'login.example.test'),
+            Authenticator::letterCodes()->enroll('Example', 'demo', searchDomain: 'login.example.test'),
+            Authenticator::ocra()->createEnrollment('Example', 'demo', searchDomain: 'login.example.test'),
+            Authenticator::scan()->enroll('demo', searchDomain: 'login.example.test'),
+        ];
+
+        foreach ($registrations as $registration) {
+            $uri = $registration->uri->reveal();
+            self::assertStringEndsWith('&iex_domain=login.example.test', $uri);
+            $restored = $parser->parse($uri);
+            self::assertSame('login.example.test', $restored->searchDomain);
+            self::assertSame($registration->initialCounter, $restored->initialCounter);
+            self::assertSame($registration->serviceId, $restored->serviceId);
+            self::assertSame($uri, $restored->uri->reveal());
+            self::assertStringNotContainsString('login.example.test', print_r($restored, true));
+        }
+
+        $base = 'otpauth://hotp/demo?secret=' . self::KEY . '&counter=0';
+        $hotp = Authenticator::hotp();
+        $record = $hotp->import($base . '&iex_domain=Login%2EExample.test');
+        self::assertSame('login.example.test', $record->searchDomain);
+        self::assertSame('755224', $hotp->generate($record->secret, 0)->reveal());
+        self::assertNull($hotp->import($base)->searchDomain);
+        $this->expectException(InvalidEnrollmentException::class);
+        $parser->parseBatch([$base, $base . '&iex_domain=other.test']);
+    }
+
+    /**
+     * Exercise both the service API and a QR from another issuer with the same invalid input.
+     *
+     * @return void
+     */
+    public function testInvalidSearchDomainsAreRejectedBeforeStorage(): void
+    {
+        $base = 'otpauth://totp/demo?secret=' . self::KEY;
+        $parser = Authenticator::enrollmentUris();
+
+        foreach (['', 'https://a.test', 'a.test/x', 'a.test:443', '127.0.0.1', 'a..test', 'u@a.test',
+            'a.test.', '-a.test', 'a-.test', 'a.test?token', 'a.123', 'a%2Etest', str_repeat('x', 64) . '.test',
+        ] as $invalid) {
+            try {
+                Authenticator::totp()->enroll('Demo', 'user', searchDomain: $invalid);
+                self::fail('Invalid site accepted during issuance.');
+            } catch (InvalidEnrollmentException $error) {
+                self::assertStringNotContainsString(self::KEY, $error->getMessage());
+            }
+
+            try {
+                $parser->parse($base . '&iex_domain=' . rawurlencode($invalid));
+                self::fail('Invalid site accepted during import.');
+            } catch (InvalidEnrollmentException $error) {
+                self::assertStringNotContainsString(self::KEY, $error->getMessage());
+            }
+        }
+
+        $this->expectException(InvalidEnrollmentException::class);
+        $parser->parse($base . '&iex_domain=one.test&iex_domain=two.test');
+    }
+
+    /**
      * Confirm that equivalent UTF-8 spellings share a single canonical account identity.
      *
      * The path contains a combining accent while the query uses precomposed NFC. Repeating

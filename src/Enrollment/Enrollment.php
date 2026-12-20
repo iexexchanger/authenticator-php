@@ -37,6 +37,7 @@ final readonly class Enrollment implements JsonSerializable
     public ?string $issuer;
     public ?string $accountName;
     public ?string $serviceId;
+    public ?string $searchDomain;
 
     /**
      * Validate the relationship between profile, key, label and counter before encoding the URI.
@@ -51,6 +52,7 @@ final readonly class Enrollment implements JsonSerializable
      * @param string|null $issuer Optional service label. Scan forbids an issuer.
      * @param string $label Account name without a prefix, or the exact Scan service identifier.
      * @param int|null $initialCounter First HOTP position. Other profiles must omit the counter.
+     * @param string|null $searchDomain Optional hostname, never a service identity or an AutoFill grant.
      *
      * @throws InvalidEnrollmentException If the supplied fields do not describe a supported registration.
      * @throws InvalidCounterException If the HOTP position is negative.
@@ -63,6 +65,7 @@ final readonly class Enrollment implements JsonSerializable
         #[\SensitiveParameter] ?string $issuer,
         #[\SensitiveParameter] string $label,
         public ?int $initialCounter = null,
+        #[\SensitiveParameter] ?string $searchDomain = null,
     ) {
         if ($profile instanceof HotpProfile) {
             if ($initialCounter === null) {
@@ -90,6 +93,7 @@ final readonly class Enrollment implements JsonSerializable
             $this->serviceId = null;
         }
 
+        $this->searchDomain = $searchDomain === null ? null : LabelNormalizer::searchDomain($searchDomain);
         $this->uri = EnrollmentUriEncoder::encode($this);
     }
 }

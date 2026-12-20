@@ -39,21 +39,24 @@ final readonly class Ocra
      *
      * @param string $issuer Service name shown in the device account list.
      * @param string $accountName Account label without the issuer prefix.
+     * @param string|null $searchDomain Optional hostname for local search. Omit for a standard link.
      *
      * @return Enrollment The secret and canonical iexauth link for this device.
      *
-     * @throws InvalidEnrollmentException If the issuer or account label is invalid.
+     * @throws InvalidEnrollmentException If the label or optional search domain is invalid.
      * @throws CodeGenerationException If key issuance fails.
      */
     public function enroll(
         #[\SensitiveParameter] string $issuer,
         #[\SensitiveParameter] string $accountName,
+        #[\SensitiveParameter] ?string $searchDomain = null,
     ): Enrollment {
         return new Enrollment(
             profile: $this->profile(),
             secret: $this->generateSecret(),
             issuer: $issuer,
             label: $accountName,
+            searchDomain: $searchDomain,
         );
     }
 
@@ -95,17 +98,19 @@ final readonly class Ocra
      *
      * @param string $issuer Service name shown in the device account list.
      * @param string $accountName Account label without the issuer prefix.
+     * @param string|null $searchDomain Optional hostname for local search. Omit for a standard link.
      *
      * @return Enrollment The secret and canonical iexauth link for this device.
      *
-     * @throws InvalidEnrollmentException If the issuer or account label is invalid.
+     * @throws InvalidEnrollmentException If the label or optional search domain is invalid.
      * @throws CodeGenerationException If key issuance fails.
      */
     public function createEnrollment(
         #[\SensitiveParameter] string $issuer,
         #[\SensitiveParameter] string $accountName,
+        #[\SensitiveParameter] ?string $searchDomain = null,
     ): Enrollment {
-        return $this->enroll($issuer, $accountName);
+        return $this->enroll($issuer, $accountName, $searchDomain);
     }
 
     /**

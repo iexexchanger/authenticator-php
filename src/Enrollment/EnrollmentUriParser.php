@@ -87,6 +87,7 @@ final readonly class EnrollmentUriParser
                 issuer: $issuer,
                 label: $account,
                 initialCounter: $counter,
+                searchDomain: $fields['iex_domain'] ?? null,
             );
         } catch (
             InvalidProfileException

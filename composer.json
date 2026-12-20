@@ -22,6 +22,7 @@
         "phpunit/phpunit": "^13.0"
     },
     "suggest": {
+        "ext-sodium": "Required only for encrypted enrollment.",
         "bacon/bacon-qr-code": "Required for the built-in PNG renderer (^3.1).",
         "ext-gd": "Required for local PNG rendering.",
         "ext-ctype": "Required by the local QR encoder.",
@@ -59,6 +60,7 @@
         "lint": "@php vendor/bin/pint --test src tests examples",
         "examples": [
             "@php examples/create-enrollment.php",
+            "@php examples/encrypted-enrollment.php",
             "@php examples/create-scan-challenge.php",
             "@php examples/generate-recovery-codes.php",
             "@php examples/parse-enrollment-uri.php",

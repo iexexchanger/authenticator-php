@@ -30,6 +30,7 @@ php examples/verify-totp.php
 | [verify-ocra-response.php](verify-ocra-response.php) | Preserve leading zeros in an eight-digit OCRA question. |
 | [create-scan-challenge.php](create-scan-challenge.php) | Issue a payment challenge while preserving the amount's decimal precision. |
 | [verify-scan-response.php](verify-scan-response.php) | Check a reference response against the original payload, service ID and deadline. |
+| [encrypted-enrollment.php](encrypted-enrollment.php) | Create an encrypted setup image and keep the key separate. Requires PHP Sodium. |
 | [generate-recovery-codes.php](generate-recovery-codes.php) | Generate ten recovery codes and print only the count. |
 
 The two Scan scripts run independently. Issuing a challenge generates a new nonce.

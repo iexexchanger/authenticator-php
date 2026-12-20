@@ -92,13 +92,13 @@ $uri = $enrollment->uri;
 
 ```text
 Totp, MixedCodes, LetterCodes, Ocra
-    enroll(string $issuer, string $accountName): Enrollment
+    enroll(string $issuer, string $accountName, ?string $searchDomain = null): Enrollment
 
 Hotp
-    enroll(string $issuer, string $accountName, int $initialCounter = 0): Enrollment
+    enroll(string $issuer, string $accountName, int $initialCounter = 0, ?string $searchDomain = null): Enrollment
 
 Scan
-    enroll(string $serviceId): Enrollment
+    enroll(string $serviceId, ?string $searchDomain = null): Enrollment
 
 All six credential modules
     profile(): TotpProfile|HotpProfile|MixedCodeProfile|LetterCodeProfile|ChallengeProfile
@@ -120,6 +120,8 @@ EnrollmentUriParser
 
 - `profile()` returns the immutable settings for a module without generating a credential. Each concrete module declares the specific profile type it returns. The internal `ProvisionsCredentials` trait uses this same profile for issuance and import.
 - `generateSecret()` issues an independent key without creating a setup link. `enroll()` already includes this step. `SecretLengthPolicy` defines issuance sizes and enforces fixed lengths consistently during enrollment, import and calculation.
+- Encrypted enrollment uses a new random 32-byte key for each call. The ASCII header IEXSETUP1 followed by a colon, positive decimal Unix seconds and a colon is authenticated as written. Append unpadded base64url of the random 24-byte nonce and XChaCha20-Poly1305 ciphertext with its 16-byte tag. The plaintext is the original URI. The complete QR is limited to 2,331 bytes. The separate base64url key is 43 characters. Reject future dates and ages of 300 seconds or more. The application enforces single use.
+- Optional `searchDomain` is a local search hint. A non-null value adds one `iex_domain` field to the enrollment URI. The reader decodes it once and validates the same hostname grammar as the writer. Convert Unicode names using nontransitional UTS #46. Require at most 253 ASCII bytes and two or more labels of 1–63 letters, digits or internal hyphens. The last label must consist of letters or start with `xn--`. Store lowercase. The field never contributes to identity, duplicate detection, verification or a Scan challenge.
 - `Enrollment` exposes read-only `secret`, `uri`, `profile` and the relevant label information. A standard label carries an issuer and account name. HOTP preserves the initial counter. Scan uses an exact service ID and prohibits an issuer.
 - `SharedSecret::revealBase32()` provides the manual entry key. `SharedSecret::revealBytes()` provides the original bytes. `EnrollmentUri::reveal()` exports the canonical setup link. Keep these values out of logs.
 - `import()` passes the bound profile to `EnrollmentUriParser::parse()`. The parser checks the protocol and the applicable public fields. It compares the algorithm, width and period for TOTP, the decimal width for HOTP, the format and length for text codes, or the exact version for challenges.

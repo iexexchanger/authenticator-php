@@ -49,21 +49,24 @@ abstract readonly class TimeBasedCodes implements TimeBasedCodeVerifier
      *
      * @param string $issuer Service name displayed alongside the account on the device.
      * @param string $accountName Account label without the issuer prefix.
+     * @param string|null $searchDomain Optional hostname for local search. Omit for a standard link.
      *
      * @return Enrollment The generated key, normalized labels, profile and canonical setup URI.
      *
-     * @throws InvalidEnrollmentException If either label cannot be represented safely.
+     * @throws InvalidEnrollmentException If the label or optional search domain is invalid.
      * @throws CodeGenerationException If the new key could not be generated.
      */
     final public function enroll(
         #[\SensitiveParameter] string $issuer,
         #[\SensitiveParameter] string $accountName,
+        #[\SensitiveParameter] ?string $searchDomain = null,
     ): Enrollment {
         return new Enrollment(
             profile: $this->profile(),
             secret: $this->generateSecret(),
             issuer: $issuer,
             label: $accountName,
+            searchDomain: $searchDomain,
         );
     }
 
@@ -142,17 +145,19 @@ abstract readonly class TimeBasedCodes implements TimeBasedCodeVerifier
      *
      * @param string $issuer Service name displayed alongside the account on the device.
      * @param string $accountName Account label without the issuer prefix.
+     * @param string|null $searchDomain Optional hostname for local search. Omit for a standard link.
      *
      * @return Enrollment The generated key, normalized labels, profile and canonical setup URI.
      *
-     * @throws InvalidEnrollmentException If either label cannot be represented safely.
+     * @throws InvalidEnrollmentException If the label or optional search domain is invalid.
      * @throws CodeGenerationException If the new key could not be generated.
      */
     final public function createEnrollment(
         #[\SensitiveParameter] string $issuer,
         #[\SensitiveParameter] string $accountName,
+        #[\SensitiveParameter] ?string $searchDomain = null,
     ): Enrollment {
-        return $this->enroll($issuer, $accountName);
+        return $this->enroll($issuer, $accountName, $searchDomain);
     }
 
     /**

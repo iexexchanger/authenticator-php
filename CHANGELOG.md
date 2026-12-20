@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.0 — 2026-12-20
+
+- Added optional encrypted enrollment with PHP Sodium, a separate random unlock key and a five-minute issuance window. The server still owns one-time activation.
+- Accept Unicode search domains and emit their lowercase IDNA form.
+
+- Added an optional trailing `searchDomain` argument to all six enrollment modules and their compatibility methods. Registration links and locally rendered QR images carry the `iex_domain` extension only when supplied. Import exposes the normalized hostname through `Enrollment::$searchDomain`. Existing calls retain their original wire format.
+
 ## v0.2.0 — 2026-12-12
 
 ### Public API

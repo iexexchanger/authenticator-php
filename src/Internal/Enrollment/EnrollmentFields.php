@@ -61,6 +61,7 @@ final class EnrollmentFields
             throw new InvalidEnrollmentException('Unsupported enrollment format.');
         }
 
+        $allowed[] = 'iex_domain';
         $fieldCount = substr_count($query, '&') + 1;
 
         if ($fieldCount > count($allowed)) {

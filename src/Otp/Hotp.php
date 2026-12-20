@@ -57,18 +57,20 @@ final readonly class Hotp implements CounterBasedCodeVerifier
      * @param string $issuer Service name displayed by the authenticator.
      * @param string $accountName Account label without the issuer prefix.
      * @param int $initialCounter First counter the device should use, defaulting to zero.
+     * @param string|null $searchDomain Optional hostname for local search. Omit for a standard link.
      *
      * @return Enrollment The new credential and the URI containing its starting position.
      *
      * @throws InvalidCounterException If the counter is negative.
      * @throws CounterExhaustedException If the counter is already at the integer limit.
-     * @throws InvalidEnrollmentException If a label cannot be encoded safely.
+     * @throws InvalidEnrollmentException If the label or optional search domain is invalid.
      * @throws CodeGenerationException If key issuance fails.
      */
     public function enroll(
         #[\SensitiveParameter] string $issuer,
         #[\SensitiveParameter] string $accountName,
         int $initialCounter = 0,
+        #[\SensitiveParameter] ?string $searchDomain = null,
     ): Enrollment {
         return new Enrollment(
             profile: $this->profile,
@@ -76,6 +78,7 @@ final readonly class Hotp implements CounterBasedCodeVerifier
             issuer: $issuer,
             label: $accountName,
             initialCounter: $initialCounter,
+            searchDomain: $searchDomain,
         );
     }
 
@@ -145,23 +148,26 @@ final readonly class Hotp implements CounterBasedCodeVerifier
      * @param string $issuer Service name displayed by the authenticator.
      * @param string $accountName Account label without the issuer prefix.
      * @param int $initialCounter First counter the device should use.
+     * @param string|null $searchDomain Optional hostname for local search. Omit for a standard link.
      *
      * @return Enrollment The new credential and the URI containing its starting position.
      *
      * @throws InvalidCounterException If the counter is negative.
      * @throws CounterExhaustedException If the counter is already at the integer limit.
-     * @throws InvalidEnrollmentException If a label cannot be encoded safely.
+     * @throws InvalidEnrollmentException If the label or optional search domain is invalid.
      * @throws CodeGenerationException If key issuance fails.
      */
     public function createEnrollment(
         #[\SensitiveParameter] string $issuer,
         #[\SensitiveParameter] string $accountName,
         int $initialCounter,
+        #[\SensitiveParameter] ?string $searchDomain = null,
     ): Enrollment {
         return $this->enroll(
             issuer: $issuer,
             accountName: $accountName,
             initialCounter: $initialCounter,
+            searchDomain: $searchDomain,
         );
     }
 

@@ -19,7 +19,7 @@ final readonly class EnrollmentUri extends SensitiveString
      *
      * @internal Import untrusted links through EnrollmentUriParser.
      *
-     * @param string $uri Fully encoded otpauth or iexauth registration link.
+     * @param string $uri Encoded otpauth or iexauth registration link or encrypted setup payload.
      */
     public function __construct(#[\SensitiveParameter] string $uri)
     {

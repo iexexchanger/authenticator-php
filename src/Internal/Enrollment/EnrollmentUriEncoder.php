@@ -68,6 +68,10 @@ final class EnrollmentUriEncoder
             $prefix = 'iexauth://' . $profile->value;
         }
 
+        if ($enrollment->searchDomain !== null) {
+            $fields['iex_domain'] = $enrollment->searchDomain;
+        }
+
         $query = http_build_query($fields, '', '&', PHP_QUERY_RFC3986);
         $uri = $prefix . '/' . $label . '?' . $query;
 

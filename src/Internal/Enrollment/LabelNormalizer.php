@@ -25,6 +25,48 @@ final class LabelNormalizer
         . '\x{1BCA0}-\x{1BCA3}\x{1D173}-\x{1D17A}\x{E0000}-\x{E0FFF}]/u';
 
     /**
+     * Keep search hints separate from the service identity and reject URLs and credentials.
+     *
+     * @param string $hostname DNS name in Unicode or ASCII, with no scheme, port or path.
+     *
+     * @return string Lowercase hostname suitable for the optional iex_domain field.
+     *
+     * @throws InvalidEnrollmentException If the input does not fit the device hostname grammar.
+     */
+    public static function searchDomain(#[\SensitiveParameter] string $hostname): string
+    {
+        if ($hostname === '' || strlen($hostname) > 4096 || preg_match('/[\p{Cc}\p{Z}]/u', $hostname) !== 0) {
+            throw new InvalidEnrollmentException('Invalid search domain.');
+        }
+
+        $hostname = idn_to_ascii(
+            $hostname,
+            IDNA_NONTRANSITIONAL_TO_ASCII | IDNA_USE_STD3_RULES | IDNA_CHECK_BIDI | IDNA_CHECK_CONTEXTJ,
+            INTL_IDNA_VARIANT_UTS46,
+        );
+
+        if ($hostname === false || strlen($hostname) > 253 || !str_contains($hostname, '.')) {
+            throw new InvalidEnrollmentException('Invalid search domain.');
+        }
+
+        $labels = explode('.', strtolower($hostname));
+
+        foreach ($labels as $label) {
+            if (preg_match('/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/', $label) !== 1) {
+                throw new InvalidEnrollmentException('Invalid search domain label.');
+            }
+        }
+
+        $suffix = $labels[array_key_last($labels)];
+
+        if (!str_starts_with($suffix, 'xn--') && preg_match('/\A[a-z]+\z/', $suffix) !== 1) {
+            throw new InvalidEnrollmentException('Invalid search domain suffix.');
+        }
+
+        return implode('.', $labels);
+    }
+
+    /**
      * Validate the original label before removing surrounding spaces.
      *
      * The order matters because trimming a control character could otherwise conceal invalid input.
