@@ -1,5 +1,13 @@
 # Release notes
 
+## 1.0.2 · 2026-12-31
+
+- Install the PHP SDK with `composer require iexexchanger/authenticator-php`.
+- Follow the revised guide to pair a phone, verify a sign-in and confirm a payment with iEX Scan. Each step explains what the user sees and what the server checks.
+- Updated the package description for Composer. The PHP API, device profiles and verification behavior are unchanged from 1.0.1.
+
+If you are upgrading from 1.0.0, review the [application changes](#application-changes) below before deploying.
+
 ## 1.0.1 · 2026-12-31
 
 **Breaking API change from 1.0.0.** Update application code before upgrading. Composer constraints that allow patch updates can select this release automatically. Existing device keys and wire formats remain usable with their original settings. Changing the SDK alone does not require users to enroll again.
