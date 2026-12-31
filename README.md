@@ -10,8 +10,6 @@ Add authenticator sign-in, device enrollment and operation approvals to a PHP ap
 composer require iexexchanger/authenticator-php
 ```
 
-[Private repository setup](https://github.com/iexexchanger/authenticator-php/releases/latest#installation) · [Runtime requirements](composer.json) · [Download ZIP](https://github.com/iexexchanger/authenticator-php/releases/latest/download/authenticator-php.zip)
-
 ## Check a code
 
 Save this example as `check.php` beside `vendor/` and run `php check.php`. It uses a public [TOTP test vector](https://www.rfc-editor.org/rfc/rfc6238#appendix-B) and a fixed clock, so you can verify the installation without enrolling a phone.
