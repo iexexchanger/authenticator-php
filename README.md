@@ -227,4 +227,4 @@ To run the tests and examples from a source checkout, use `composer install` fol
 
 ## License
 
-[MIT](LICENSE) © 2026 iEXExchanger
+[MIT](LICENSE) © 2027 iEXExchanger
