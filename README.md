@@ -6,24 +6,11 @@ Add authenticator sign-in, device enrollment and operation approvals to a PHP ap
 
 ## Install
 
-Run these commands from your application directory with an SSH key that has read access to the private repository.
-
 ```sh
-composer config repositories.iex-authenticator git git@github.com:iexexchanger/authenticator-php.git
 composer require iexexchanger/authenticator-php
-composer check-platform-reqs
 ```
 
-The core requires 64-bit PHP with Hash, Intl, PCRE and Random. Composer checks the [runtime requirements](composer.json) and installs the Base32 codec. Add the [optional setup tools](#optional-setup-tools) only if your application renders images or encrypts enrollment data.
-
-**Using the ZIP instead?** Download `authenticator-php.zip` and its checksum from [GitHub Releases](https://github.com/iexexchanger/authenticator-php/releases/latest). Verify the archive before extracting it into an empty directory.
-
-```sh
-shasum -a 256 -c authenticator-php.zip.sha256
-unzip authenticator-php.zip -d authenticator-php
-cd authenticator-php
-composer install --no-dev --optimize-autoloader
-```
+[Private repository setup](https://github.com/iexexchanger/authenticator-php/releases/latest#installation) · [Runtime requirements](composer.json) · [Download ZIP](https://github.com/iexexchanger/authenticator-php/releases/latest/download/authenticator-php.zip)
 
 ## Check a code
 
