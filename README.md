@@ -1,24 +1,33 @@
-# iEX Authenticator for PHP
+# iEX Authenticator PHP SDK
 
-Enroll a device, check a one-time code or verify a response to a specific operation. All three run locally. You supply the original credential and trusted time or counter. The SDK needs no iEX account, network connection or database.
+Add authenticator sign-in, device enrollment and operation approvals to a PHP application. One `Authenticator` client exposes six credential types. Verification runs locally, so a sign-in needs no network call to iEX.
 
-[Device enrollment](#enroll-a-device) · [Profiles](#choose-a-profile) · [One-time acceptance](SECURITY.md) · [Architecture](ARCHITECTURE.md) · [Changes in 2.0](CHANGELOG.md)
+[Install](#install) · [Check a code](#check-a-code) · [Enroll a device](#enroll-a-device) · [Choose a verifier](#choose-a-verifier) · [Approve an operation](#approve-an-operation) · [Examples](https://github.com/iexexchanger/authenticator-php/tree/HEAD/examples)
 
 ## Install
 
-Use **64-bit PHP 8.5** with Intl, Hash, PCRE and Random. Composer installs the Base32 codec. The core works without an image encoder or Sodium.
-
-When your Composer repository provides the 2.x release, install it in the application.
+Run these commands from your application directory with an SSH key that has read access to the private repository.
 
 ```sh
-composer require iexexchanger/authenticator-php:^2.0
+composer config repositories.iex-authenticator git git@github.com:iexexchanger/authenticator-php.git
+composer require iexexchanger/authenticator-php
+composer check-platform-reqs
 ```
 
-For a standalone installation, verify the supplied checksum, extract `authenticator-php.zip` into an empty directory and run `composer install --no-dev --optimize-autoloader` there. The examples below run from that directory or from an application root containing `vendor/autoload.php`.
+The core requires 64-bit PHP with Hash, Intl, PCRE and Random. Composer checks the [runtime requirements](composer.json) and installs the Base32 codec. Add the [optional setup tools](#optional-setup-tools) only if your application renders images or encrypts enrollment data.
 
-## Verify a sign-in
+**Using the ZIP instead?** Download `authenticator-php.zip` and its checksum from [GitHub Releases](https://github.com/iexexchanger/authenticator-php/releases/latest). Verify the archive before extracting it into an empty directory.
 
-Start with the public SHA-256 example from [RFC 6238 Appendix B](https://www.rfc-editor.org/rfc/rfc6238#appendix-B). At Unix second 59 the code belongs to step 1. The same code expires at second 60.
+```sh
+shasum -a 256 -c authenticator-php.zip.sha256
+unzip authenticator-php.zip -d authenticator-php
+cd authenticator-php
+composer install --no-dev --optimize-autoloader
+```
+
+## Check a code
+
+Save this example as `check.php` beside `vendor/` and run `php check.php`. It uses a public [TOTP test vector](https://www.rfc-editor.org/rfc/rfc6238#appendix-B) and a fixed clock, so you can verify the installation without enrolling a phone.
 
 ```php
 <?php
@@ -43,16 +52,27 @@ if ($match === null) {
     throw new RuntimeException('The reference code did not match.');
 }
 
-echo $match->matchedStep, PHP_EOL;
+echo "Matched step {$match->matchedStep}", PHP_EOL;
 ```
 
-For a real sign-in, load the device's protected key with `fromBytes()` or `fromBase32()`. Keep the submitted code as a string, including leading zeros. Supply whole Unix seconds from the server. Pass `null` for missing history only. Step zero is valid.
+The expected output is `Matched step 1`. At second 59 the device is in its second thirty-second interval. Counting starts at zero.
 
-**Before granting access**, atomically record `matchedStep` only if the active credential version and the stored step still match the values used for verification. Reject the attempt if either changed. The SDK keeps no history. See the [transaction example](SECURITY.md#consume-a-match-once).
+### Use the result once
+
+**A match is a proposal to advance the device record.** Two requests can read the same saved step and both obtain a match. Only one may grant access.
+
+1. Load the active device belonging to the authenticated account. Read the protected key, original profile, credential revision and last accepted step together.
+2. Select `$auth->forProfile($profile)`. Pass the submitted code as a string to preserve leading zeros. Use whole Unix seconds from the server clock. Pass `null` only if the device has no accepted step.
+3. Reject a missing match. Otherwise, write `matchedStep` only if the device is still active and both the revision and saved step are unchanged.
+4. Require exactly one updated row. Grant access after the transaction commits. A lost race or failed write ends the attempt.
+
+The [PostgreSQL example](SECURITY.md#consume-a-match-once) shows the conditional update, including the first use of a credential. The client retains no account or replay history between requests.
 
 ## Enroll a device
 
-Choose the profile before generating the key. This example uses the conventional six-digit preset. Each call to `enroll()` produces a different key, even for the same account.
+Call `enroll()` once per device. It creates a fresh secret and a setup URI for the same credential. If the user switches from scanning to manual entry, reuse the pending enrollment. A second call creates a different key.
+
+The example chooses a six-digit TOTP profile and checks that a setup link imports under the same policy. It keeps the key and URI in memory.
 
 ```php
 <?php
@@ -60,46 +80,66 @@ Choose the profile before generating the key. This example uses the conventional
 declare(strict_types=1);
 
 use IEXExchanger\Authenticator\Authenticator;
-use IEXExchanger\Authenticator\Configuration;
 use IEXExchanger\Authenticator\Profile\TotpProfile;
 
 require __DIR__ . '/vendor/autoload.php';
 
-$auth = new Authenticator(new Configuration(totp: TotpProfile::compatible()));
-$pending = $auth->totp->enroll(
+$auth = new Authenticator();
+$totp = $auth->forProfile(TotpProfile::compatible());
+
+$pending = $totp->enroll(
     issuer: 'Example',
     accountName: 'demo@example.test',
+    searchDomain: 'login.example.test',
 );
 
-$restored = $auth->totp->import($pending->uri->reveal());
+$imported = $totp->import($pending->uri->reveal());
 
-if ($restored->accountName !== $pending->accountName) {
-    throw new RuntimeException('Unexpected setup identity.');
+if ($imported->issuer !== $pending->issuer || $imported->accountName !== $pending->accountName) {
+    throw new RuntimeException('The enrollment identity changed during import.');
 }
 ```
 
-1. Save the pending key and profile with the intended user and an expiry.
-2. Show the setup URI as a local QR image or disclose `$pending->secret->revealBase32()` for manual entry. Both grant access to the same key.
-3. Verify the first code from the device against that pending key. Activate the credential and consume its first match in one transaction.
+In a real setup flow, keep the registration pending until the device proves possession.
 
-The example reads its own URI to demonstrate profile checking. Only a successful proof from the user's device confirms possession. To add a device-local search hint, pass `searchDomain: 'example.test'`. Omit it for a standard link.
+| Stage | Application responsibility |
+| --- | --- |
+| Issue | Authenticate the owner. Store the protected secret and profile with the intended account, a pending identifier and a short expiry. |
+| Present | Render `$pending->uri` locally or show `$pending->secret->revealBase32()` on the authenticated setup screen. Both disclose the same credential. |
+| Confirm | Ask for the first code from the device. Verify it against the pending key and the server clock before expiry. |
+| Activate | Consume the pending identifier, save the first accepted step and activate the device in one transaction. Retire any credential being replaced. |
 
-## Choose a profile
+For an existing registration, use the trusted profile's `import()` method. To inspect unfamiliar links, use `$auth->enrollment->parse($uri)` or `parseBatch($uris)`. Check the account and issuer separately. The optional `searchDomain` helps users find an entry on their phone and carries no authorization.
 
-Use a named resource for a configured default. For an existing device, pass its trusted settings to `$auth->forProfile($profile)`. This selects one resource and leaves the defaults unchanged.
+### Optional setup tools
 
-| Resource | Issuance defaults | Result of `verify()` |
-| --- | --- | --- |
-| `$auth->totp` | SHA-256, 8 digits, 30 seconds, 32-byte key | Matched step and signed offset, or `null` |
-| `$auth->hotp` | SHA-1, 6 digits, counter starts at 0 | Matched and next counter, or `null` |
-| `$auth->mixed` | 8 letters and digits, 30 seconds | Same as TOTP |
-| `$auth->letters` | 8 uppercase letters, 30 seconds | Same as TOTP |
-| `$auth->ocra` | OCRA QN08, 8-digit question, 6-digit answer | `bool` for the original question |
-| `$auth->scan` | iEX Scan, 8-digit response | `bool` for the stored operation, service and deadline |
+| Capability | How to use it |
+| --- | --- |
+| Local QR image | Run `composer require bacon/bacon-qr-code` and enable GD with PNG, Ctype and Iconv. Pass `$pending->uri` to `$auth->qr->renderPng()` to receive PNG bytes in memory. |
+| Custom renderer | Pass a trusted `QrCodeRenderer` through `new Configuration(qrRenderer: $renderer)` when constructing the client. The renderer receives sensitive material. |
+| Encrypted enrollment | Enable Sodium. Use `$packet = $auth->enrollment->encrypt($pending, $issuedAt)`. Render `$packet->qr` and deliver `$packet->unlockKey()` through a separate authenticated channel. |
+| Recovery codes | Call `$auth->recovery->generate()` to issue a batch. Show it once, protect the verification data and consume each code atomically. Revoke the old batch when replacing it. |
 
-`TotpProfile::compatible()` selects SHA-1, six digits and 30 seconds. For another issuer, construct `TotpProfile` with its `HmacAlgorithm`, `digits` and `periodSeconds`. The registration URI cannot express the strict iEX key policy. Retain that policy in the device record.
+Encrypted setup has a five-minute confirmation window. Reject confirmation at or after `$packet->expiresAt`. Anyone who obtains both pieces can still recover the setup URI offline. Keep setup images, links, keys and recovery values out of logs, caches and analytics.
 
-For example, a handler can receive only the counter verifier selected for its device.
+## Choose a verifier
+
+Use a named resource for the configured issuance defaults. To verify an existing device, select its saved policy with `$auth->forProfile($profile)`. That selection leaves other devices and the client's defaults unchanged.
+
+| Resource | Credential | Successful result | State to consume |
+| --- | --- | --- | --- |
+| `$auth->totp` | Time-based digits | `matchedStep` and `offsetSteps` | The matched step |
+| `$auth->mixed` | Time-based letters and digits | `matchedStep` and `offsetSteps` | The matched step |
+| `$auth->letters` | Time-based uppercase letters | `matchedStep` and `offsetSteps` | The matched step |
+| `$auth->hotp` | Counter-based digits | `matchedCounter` and `nextCounter` | Replace the stored expectation with `nextCounter` |
+| `$auth->ocra` | Answer to a numeric question | `true` | The pending question |
+| `$auth->scan` | Approval of an exact operation | `true` | The pending operation |
+
+The default iEX TOTP profile uses SHA-256, eight digits, a thirty-second period and a 32-byte key. `TotpProfile::compatible()` selects SHA-1, six digits and the same period. Store the original policy with every device. A setup URI alone cannot express every key requirement.
+
+### Recover a counter that moved ahead
+
+A user may press a token button without submitting the result. In this [HOTP test vector](https://www.rfc-editor.org/rfc/rfc4226#appendix-D), the server expects counter 3 and the token has reached 5. A look-ahead of two examines positions 3, 4 and 5.
 
 ```php
 <?php
@@ -107,45 +147,71 @@ For example, a handler can receive only the counter verifier selected for its de
 declare(strict_types=1);
 
 use IEXExchanger\Authenticator\Authenticator;
-use IEXExchanger\Authenticator\Profile\HotpProfile;
 
 require __DIR__ . '/vendor/autoload.php';
 
 $auth = new Authenticator();
-$counter = $auth->forProfile(new HotpProfile(digits: 6));
-$match = $counter->verify(
+$match = $auth->hotp->verify(
     secret: $auth->secrets->fromBytes('12345678901234567890'),
     code: '254676',
     expectedCounter: 3,
     lookAhead: 2,
 );
 
-if ($match === null || $match->nextCounter !== 6) {
-    throw new RuntimeException('Expected a match at position 5.');
+if ($match === null || $match->matchedCounter !== 5 || $match->nextCounter !== 6) {
+    throw new RuntimeException('Unexpected counter transition.');
 }
 ```
 
-The default time window checks the current step. `TimeStepWindow` allows up to two earlier and two later steps independently. HOTP permits up to ten extra forward positions. If the code matches more than one counter, verification returns `null`.
+Write 6 only while the same credential still expects 3. Incrementing the old expectation by one would leave the accepted position available again. An ambiguous match returns `null`. Keep the search window small and rate-limit attempts.
 
-## Setup tools and approvals
+## Approve an operation
 
-| Task | Operation | Requirement |
-| --- | --- | --- |
-| Inspect one link or a batch | `$auth->enrollment->parse($uri)` or `parseBatch($uris)` | Check issuer and account independently. Use the selected resource's `import()` for a known profile. |
-| Protect a pending setup | `$auth->enrollment->encrypt($pending, $unixSeconds)` | Enable Sodium. Render the returned `qr`, deliver `unlockKey()` separately and enforce the five-minute expiry. |
-| Render a PNG in memory | `$auth->qr->renderPng($pending->uri)` | Install `bacon/bacon-qr-code:^3.1` and enable GD with PNG, Ctype and Iconv, or supply a trusted `qrRenderer`. |
-| Issue recovery codes | `$auth->recovery->generate()` | Ten by default. The host protects, replaces and redeems each value once. |
-| Request a Scan approval | `$auth->scan->forPayment(...)` | Keep the exact payload, including amount spelling. Check the original service and consume the operation once. |
+Use OCRA when the device answers a stored question. Keep all eight question digits, including leading zeros. This [public OCRA example](https://www.rfc-editor.org/rfc/rfc6287#appendix-C) checks the answer without executing an operation.
 
-A wrong code returns `null` or `false` as shown above. Invalid configuration, unusable keys and operational failures raise typed exceptions under `IEXExchanger\Authenticator\Exception\AuthenticatorException`. Keep all failure paths closed to authorization.
+```php
+<?php
 
-## Develop from source
+declare(strict_types=1);
 
-The [eleven runnable examples](https://github.com/iexexchanger/authenticator-php/tree/main/examples) cover enrollment, setup protection, code verification, recovery and Scan. Use a source checkout with the optional extensions and ZIP enabled.
+use IEXExchanger\Authenticator\Authenticator;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$auth = new Authenticator();
+$matches = $auth->ocra->verify(
+    secret: $auth->secrets->fromBytes('12345678901234567890'),
+    question: '00000000',
+    response: '237653',
+);
+
+if (!$matches) {
+    throw new RuntimeException('The reference answer did not match.');
+}
+```
+
+Use Scan when the user must review the operation itself. For example, `$auth->scan->forPayment()` prepares a payment challenge. Store its original bytes, the intended operation, owner and deadline. At verification, pass the saved bytes and the service ID from the trusted registration. Reconstructing the payload from form fields can change the exact amount or destination.
+
+For both flows, recheck the owner, expiry and unused state when committing the operation. See the [challenge guide](ARCHITECTURE.md#challenges) for the supported actions.
+
+## Handle failures
+
+| Outcome | Recommended action |
+| --- | --- |
+| `null` from a timed or counter verifier | Refuse the submission. Keep the stored position unchanged. |
+| `false` from OCRA or Scan | Refuse the operation. Never execute it on the strength of a client-supplied result. |
+| `AuthenticatorException` | Stop the operation. Handle invalid inputs, configuration and provider failures at the application boundary. Log a safe error category and correlation ID. |
+| A match followed by a failed commit | Withhold access. Reload authoritative state before deciding whether the user can try again. |
+
+## Work with the source
+
+The [example directory](https://github.com/iexexchanger/authenticator-php/tree/HEAD/examples) contains standalone programs for enrollment, verification, recovery and approvals. From a source checkout, run the full suite and build the distribution archive.
 
 ```sh
 composer install
 composer check
 ```
 
-The checks run PHPUnit, PHPStan, Pint and the examples, then build and inspect `dist/authenticator-php.zip`. See [architecture and extension points](ARCHITECTURE.md) for the call paths and release checks.
+The suite runs PHPUnit, PHPStan, Pint, the example programs and every PHP block in this guide. It also verifies the contents of `dist/authenticator-php.zip`.
+
+[Architecture and extension points](ARCHITECTURE.md) · [Credential handling and concurrency](SECURITY.md) · [Change history](CHANGELOG.md)

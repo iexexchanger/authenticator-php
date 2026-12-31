@@ -6,7 +6,7 @@ receives that history from the caller on every check.
 
 ## Run from a source checkout
 
-Use 64-bit PHP 8.5 with the [core extensions](../README.md) and Composer.
+Use Composer and 64-bit PHP with the [required extensions](../composer.json).
 The PNG examples need GD with PNG support, Ctype, Iconv and the development
 QR encoder. Encrypted setup also needs Sodium.
 

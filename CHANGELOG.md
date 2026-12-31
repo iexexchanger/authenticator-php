@@ -1,14 +1,14 @@
 # Release notes
 
-## 2.0.0 · Release candidate
+## 1.0.1 · 2026-12-31
 
-This is a breaking API change from PHP 1.x. Existing device keys and wire formats remain usable with their original settings. Changing the SDK alone does not require users to enroll again.
+**Breaking API change from 1.0.0.** Update application code before upgrading. Composer constraints that allow patch updates can select this release automatically. Existing device keys and wire formats remain usable with their original settings. Changing the SDK alone does not require users to enroll again.
 
 ### Application changes
 
 1. Construct `new Authenticator()` once per issuer configuration. Use `new Configuration(...)` to set issuance defaults or supply a trusted local renderer.
-2. Read the six named credential resources directly. For different saved policies in one worker, select a resource with `forProfile(profile)`. Static selectors and compatibility methods are unavailable.
-3. Issue with `enroll`, restore known devices with `import`, and check submissions with `verify`. Use `enrollment.parse` and `enrollment.parseBatch` only to inspect unclassified links. Both reject extra policy arguments.
+2. Read the six named credential resources directly. For different saved policies in one worker, select a resource with `$auth->forProfile($profile)`. Static selectors and compatibility methods are unavailable.
+3. Issue with `enroll`, restore known devices with `import`, and check submissions with `verify`. Use `$auth->enrollment->parse()` and `$auth->enrollment->parseBatch()` only to inspect unclassified links. Both reject extra policy arguments.
 4. Retain the current position and challenge state outside the SDK. Keep submitted values as strings. For named calls, use `code` for timed and counter credentials and `response` for OCRA and Scan.
 
 ### Implementation and distribution
