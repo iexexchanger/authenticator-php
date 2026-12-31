@@ -1,5 +1,9 @@
 # Release notes
 
+## 1.0.3 · 2026-12-31
+
+This release declares the [MIT license](LICENSE) in the package metadata and includes the full license text with the SDK. The public API and verification behavior are unchanged.
+
 ## 1.0.2 · 2026-12-31
 
 - Install the PHP SDK with `composer require iexexchanger/authenticator-php`.

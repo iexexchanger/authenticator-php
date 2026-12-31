@@ -224,3 +224,7 @@ The [PHP examples](https://github.com/iexexchanger/authenticator-php/tree/HEAD/e
 - [Changelog](CHANGELOG.md) lists changes to the SDK.
 
 To run the tests and examples from a source checkout, use `composer install` followed by `composer check`.
+
+## License
+
+[MIT](LICENSE) © 2026 iEXExchanger

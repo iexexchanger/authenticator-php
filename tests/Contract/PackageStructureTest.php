@@ -83,6 +83,9 @@ final class PackageStructureTest extends TestCase
         self::assertIsArray($manifest['autoload']);
         self::assertSame([self::SDK_NAMESPACE => 'src/'], $manifest['autoload']['psr-4']);
         self::assertSame('iexexchanger/authenticator-php', $manifest['name']);
+        self::assertSame('MIT', $manifest['license'] ?? null);
+        self::assertArrayHasKey('LICENSE', $files);
+        self::assertStringEqualsFile($root . '/LICENSE', $files['LICENSE']);
         self::assertSame(['lock' => false], $manifest['config']);
         self::assertArrayHasKey('src/Authenticator.php', $files);
         self::assertArrayHasKey('src/Configuration.php', $files);

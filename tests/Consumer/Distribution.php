@@ -21,7 +21,7 @@ final readonly class Distribution
 {
     private const int FILE_MODE = 0100644;
     private const int BUILD_TIMESTAMP = 946684800;
-    private const array GUIDES = ['README.md', 'ARCHITECTURE.md', 'CHANGELOG.md', 'SECURITY.md'];
+    private const array DOCUMENTS = ['LICENSE', 'README.md', 'ARCHITECTURE.md', 'CHANGELOG.md', 'SECURITY.md'];
     private const array METADATA = ['name', 'description', 'type', 'license', 'require', 'suggest', 'autoload'];
 
     /**
@@ -71,7 +71,7 @@ final readonly class Distribution
         $flags = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
         $files = ['composer.json' => json_encode($runtime, $flags) . "\n"];
 
-        foreach (self::GUIDES as $name) {
+        foreach (self::DOCUMENTS as $name) {
             $files[$name] = $this->read($name);
         }
 

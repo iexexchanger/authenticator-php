@@ -2,6 +2,7 @@
     "name": "iexexchanger/authenticator-php",
     "description": "PHP SDK for iEX Authenticator. Enroll devices, verify one-time sign-in codes and confirm transactions on your own server.",
     "type": "library",
+    "license": "MIT",
     "require": {
         "php": "^8.5",
         "php-64bit": "*",
@@ -45,6 +46,7 @@
             "/*",
             "/.*",
             "!/composer.json",
+            "!/LICENSE",
             "!/README.md",
             "!/ARCHITECTURE.md",
             "!/CHANGELOG.md",
