@@ -1,6 +1,6 @@
 {
     "name": "iexexchanger/authenticator-php",
-    "description": "Offline OTP enrollment and verification for iEX Authenticator and compatible clients.",
+    "description": "PHP SDK for iEX Authenticator. Enroll devices, verify one-time sign-in codes and confirm transactions on your own server.",
     "type": "library",
     "require": {
         "php": "^8.5",

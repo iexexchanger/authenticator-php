@@ -1,8 +1,14 @@
-# iEX Authenticator PHP SDK
+# iEX Authenticator for PHP
 
-Add authenticator sign-in, device enrollment and operation approvals to a PHP application. One `Authenticator` client exposes six credential types. Verification runs locally, so a sign-in needs no network call to iEX.
+**iEX Authenticator** is a mobile app for two-factor authentication (2FA). Users can generate one-time sign-in codes and approve payments on their phones, even offline. No iEX account is required.
 
-[Install](#install) · [Check a code](#check-a-code) · [Enroll a device](#enroll-a-device) · [Choose a verifier](#choose-a-verifier) · [Approve an operation](#approve-an-operation) · [Examples](https://github.com/iexexchanger/authenticator-php/tree/HEAD/examples)
+The **PHP SDK** lets your website or API pair a phone with a user account and verify codes on your own server. The SDK makes no network requests.
+
+| Use case | What the user does | What your PHP application does |
+| --- | --- | --- |
+| [Set up two-factor authentication](#enroll-a-device) | Scans a setup QR code and enters the first code on your site. | Creates a key for the device and verifies the first code before enabling 2FA. |
+| [Sign in](#check-a-code) | Enters a password, then the one-time code from the app. | Checks the code against the registered key and records its use before starting a session. |
+| [Approve a payment](#approve-an-operation) | Scans a payment QR code with iEX Scan, reviews the amount and recipient, then enters the approval code on your site. | Verifies the approval code against that exact payment and accepts it only once. |
 
 ## Install
 
@@ -12,7 +18,9 @@ composer require iexexchanger/authenticator-php
 
 ## Check a code
 
-Save this example as `check.php` beside `vendor/` and run `php check.php`. It uses a public [TOTP test vector](https://www.rfc-editor.org/rfc/rfc6238#appendix-B) and a fixed clock, so you can verify the installation without enrolling a phone.
+This example verifies a time-based one-time password (TOTP). With the default settings, the app shows a new code every 30 seconds. The same `Authenticator` client handles [device setup](#enroll-a-device), [other code formats](#choose-a-verifier) and [transaction approvals](#approve-an-operation).
+
+Save this example as `check.php` next to your project's `vendor/` directory and run `php check.php`. It uses a [public test key and code](https://www.rfc-editor.org/rfc/rfc6238#appendix-B) at a fixed time, so you can try it without a phone.
 
 ```php
 <?php
@@ -40,24 +48,26 @@ if ($match === null) {
 echo "Matched step {$match->matchedStep}", PHP_EOL;
 ```
 
-The expected output is `Matched step 1`. At second 59 the device is in its second thirty-second interval. Counting starts at zero.
+You should see `Matched step 1`. A step identifies the time interval that produced the code. With 30-second intervals, step zero covers seconds 0–29 and step one covers seconds 30–59.
 
 ### Use the result once
 
-**A match is a proposal to advance the device record.** Two requests can read the same saved step and both obtain a match. Only one may grant access.
+The SDK keeps no history between requests. If two requests arrive together, both can match the same code. Your application must let only one of them save the matched step and start a session.
 
-1. Load the active device belonging to the authenticated account. Read the protected key, original profile, credential revision and last accepted step together.
-2. Select `$auth->forProfile($profile)`. Pass the submitted code as a string to preserve leading zeros. Use whole Unix seconds from the server clock. Pass `null` only if the device has no accepted step.
-3. Reject a missing match. Otherwise, write `matchedStep` only if the device is still active and both the revision and saved step are unchanged.
-4. Require exactly one updated row. Grant access after the transaction commits. A lost race or failed write ends the attempt.
+1. After the password check, load the account's active device, protected key, saved settings, credential revision and last accepted step together.
+2. Select the device's settings with `$auth->forProfile($profile)`. Pass the submitted code as a string to preserve leading zeros. Use whole Unix seconds from the server clock. Set `lastAcceptedStep` to `null` only if the device has no accepted step.
+3. Reject a `null` result. On a match, save `matchedStep` only if the device still belongs to the account, remains active and has the same revision and last accepted step.
+4. Require exactly one updated row. Start the session only after the transaction commits. If another request won the race or the write failed, refuse the attempt.
 
-The [PostgreSQL example](SECURITY.md#consume-a-match-once) shows the conditional update, including the first use of a credential. The client retains no account or replay history between requests.
+See the [PostgreSQL example](SECURITY.md#consume-a-match-once) for the conditional update, including the first use of a device.
 
 ## Enroll a device
 
-Call `enroll()` once per device. It creates a fresh secret and a setup URI for the same credential. If the user switches from scanning to manual entry, reuse the pending enrollment. A second call creates a different key.
+Enrollment links a phone to an account. Your server creates a new key. The user scans a setup QR code or enters the key manually. The phone and server can then calculate the same codes independently.
 
-The example chooses a six-digit TOTP profile and checks that a setup link imports under the same policy. It keeps the key and URI in memory.
+Call `enroll()` once for each new credential on a device. If the user switches from scanning to manual entry, show the key from the same pending enrollment. Calling `enroll()` again creates a different key.
+
+This example selects a six-digit TOTP profile and reads the setup link back to check its issuer and account label. The key and link stay in memory.
 
 ```php
 <?php
@@ -85,46 +95,48 @@ if ($imported->issuer !== $pending->issuer || $imported->accountName !== $pendin
 }
 ```
 
-In a real setup flow, keep the registration pending until the device proves possession.
+Reading the link back tests the setup format. To confirm that the user has set up the phone, ask for the first code it generates.
 
-| Stage | Application responsibility |
+| Stage | What your application does |
 | --- | --- |
-| Issue | Authenticate the owner. Store the protected secret and profile with the intended account, a pending identifier and a short expiry. |
-| Present | Render `$pending->uri` locally or show `$pending->secret->revealBase32()` on the authenticated setup screen. Both disclose the same credential. |
-| Confirm | Ask for the first code from the device. Verify it against the pending key and the server clock before expiry. |
-| Activate | Consume the pending identifier, save the first accepted step and activate the device in one transaction. Retire any credential being replaced. |
+| Issue | Authenticate the account owner. Save the protected key and profile with the account, a pending enrollment ID and a short expiry. |
+| Present | Render `$pending->uri` locally or display `$pending->secret->revealBase32()` on the authenticated setup screen. Both reveal the same key. |
+| Confirm | Check the first code against the pending key and the server clock before the enrollment expires. |
+| Activate | In one transaction, mark the enrollment ID as used, save the first accepted step, activate the device and retire any credential it replaces. |
 
-For an existing registration, use the trusted profile's `import()` method. To inspect unfamiliar links, use `$auth->enrollment->parse($uri)` or `parseBatch($uris)`. Check the account and issuer separately. The optional `searchDomain` helps users find an entry on their phone and carries no authorization.
+For an existing device, use `import()` with its saved profile. To inspect unfamiliar links, use `$auth->enrollment->parse($uri)` or `parseBatch($uris)`. Check the account and issuer independently. The optional `searchDomain` helps users find an entry on their phone and grants no access.
 
 ### Optional setup tools
 
-| Capability | How to use it |
+| Goal | How to do it |
 | --- | --- |
-| Local QR image | Run `composer require bacon/bacon-qr-code` and enable GD with PNG, Ctype and Iconv. Pass `$pending->uri` to `$auth->qr->renderPng()` to receive PNG bytes in memory. |
-| Custom renderer | Pass a trusted `QrCodeRenderer` through `new Configuration(qrRenderer: $renderer)` when constructing the client. The renderer receives sensitive material. |
-| Encrypted enrollment | Enable Sodium. Use `$packet = $auth->enrollment->encrypt($pending, $issuedAt)`. Render `$packet->qr` and deliver `$packet->unlockKey()` through a separate authenticated channel. |
-| Recovery codes | Call `$auth->recovery->generate()` to issue a batch. Show it once, protect the verification data and consume each code atomically. Revoke the old batch when replacing it. |
+| Show a setup QR code | Run `composer require bacon/bacon-qr-code` and enable GD with PNG, Ctype and Iconv. Pass `$pending->uri` to `$auth->qr->renderPng()` to receive PNG bytes in memory. |
+| Use your own QR renderer | Pass a trusted `QrCodeRenderer` through `new Configuration(qrRenderer: $renderer)` when constructing the client. The renderer receives the setup key. |
+| Protect the setup QR code | Enable Sodium. Call `$packet = $auth->enrollment->encrypt($pending, $issuedAt)`. Render `$packet->qr` and deliver `$packet->unlockKey()` through a separate authenticated channel. |
+| Help users regain access if they lose a phone | Generate recovery codes with `$auth->recovery->generate()`. Show the batch once, protect the verification data and mark each code as used atomically. Revoke the old batch when replacing it. |
 
-Encrypted setup has a five-minute confirmation window. Reject confirmation at or after `$packet->expiresAt`. Anyone who obtains both pieces can still recover the setup URI offline. Keep setup images, links, keys and recovery values out of logs, caches and analytics.
+Encrypted setup has a five-minute confirmation window. Reject confirmation at or after `$packet->expiresAt`. Anyone with both pieces can still recover the setup link offline. Keep setup images, links, keys and recovery codes out of logs, caches and analytics.
 
 ## Choose a verifier
 
-Use a named resource for the configured issuance defaults. To verify an existing device, select its saved policy with `$auth->forProfile($profile)`. That selection leaves other devices and the client's defaults unchanged.
+Start with `$auth->totp` for sign-in or `$auth->scan` for payment review. Each uses its own key.
 
-| Resource | Credential | Successful result | State to consume |
+A profile describes how the phone generates codes. For an existing credential, select its saved profile with `$auth->forProfile($profile)`.
+
+| Method | What the user sees | What the SDK returns on success | What to save or update |
 | --- | --- | --- | --- |
-| `$auth->totp` | Time-based digits | `matchedStep` and `offsetSteps` | The matched step |
-| `$auth->mixed` | Time-based letters and digits | `matchedStep` and `offsetSteps` | The matched step |
-| `$auth->letters` | Time-based uppercase letters | `matchedStep` and `offsetSteps` | The matched step |
-| `$auth->hotp` | Counter-based digits | `matchedCounter` and `nextCounter` | Replace the stored expectation with `nextCounter` |
-| `$auth->ocra` | Answer to a numeric question | `true` | The pending question |
-| `$auth->scan` | Approval of an exact operation | `true` | The pending operation |
+| `$auth->totp` | Digits that change with time | `matchedStep` and `offsetSteps` | The matched step |
+| `$auth->mixed` | A timed code with letters and digits | `matchedStep` and `offsetSteps` | The matched step |
+| `$auth->letters` | A timed code with uppercase letters | `matchedStep` and `offsetSteps` | The matched step |
+| `$auth->hotp` | A new numeric code on request | `matchedCounter` and `nextCounter` | `nextCounter` as the next expected position |
+| `$auth->ocra` | A numeric question to enter in the app | `true` | Mark the question as used |
+| `$auth->scan` | The details of a specific operation | `true` | Mark that operation as approved once |
 
-The default iEX TOTP profile uses SHA-256, eight digits, a thirty-second period and a 32-byte key. `TotpProfile::compatible()` selects SHA-1, six digits and the same period. Store the original policy with every device. A setup URI alone cannot express every key requirement.
+The default iEX TOTP profile uses SHA-256, eight digits, a 30-second period and a 32-byte key. `TotpProfile::compatible()` selects SHA-1, six digits and the same period. Store the original profile with every device because a setup link cannot express every key requirement.
 
 ### Recover a counter that moved ahead
 
-A user may press a token button without submitting the result. In this [HOTP test vector](https://www.rfc-editor.org/rfc/rfc4226#appendix-D), the server expects counter 3 and the token has reached 5. A look-ahead of two examines positions 3, 4 and 5.
+A counter-based one-time password (HOTP) advances whenever the user requests a code. If they skip two codes, the server might still expect counter 3 while the device has reached 5. This [HOTP example](https://www.rfc-editor.org/rfc/rfc4226#appendix-D) checks positions 3, 4 and 5.
 
 ```php
 <?php
@@ -148,11 +160,28 @@ if ($match === null || $match->matchedCounter !== 5 || $match->nextCounter !== 6
 }
 ```
 
-Write 6 only while the same credential still expects 3. Incrementing the old expectation by one would leave the accepted position available again. An ambiguous match returns `null`. Keep the search window small and rate-limit attempts.
+Save `nextCounter` (6) only if the same credential still expects 3. Advancing from 3 to 4 would leave the accepted position available again. An ambiguous match returns `null`. Keep the search window small and rate-limit attempts.
 
 ## Approve an operation
 
-Use OCRA when the device answers a stored question. Keep all eight question digits, including leading zeros. This [public OCRA example](https://www.rfc-editor.org/rfc/rfc6287#appendix-C) checks the answer without executing an operation.
+### Review a payment with iEX Scan
+
+A TOTP code depends on the time and the device key. With **iEX Scan**, the phone generates a response for one specific request. For example, a customer paying **45.12 USD to A-24** can check both the amount and the recipient on their phone before confirming.
+
+1. **Pair the device once.** Call `$auth->scan->enroll(serviceId: $serviceId)` with your service identifier. Scan uses a separate key from the one used for sign-in.
+2. **Prepare the payment.** Pass a `ScanContext` (service ID, server time and expiry), the amount as a decimal string, the asset and the recipient to `$auth->scan->forPayment()`. Save the exact payload with the pending payment, account and deadline. Display that payload as a QR code.
+3. **Ask the user to review it.** The phone displays the payment details. After confirmation, the app generates an eight-digit response that the user enters on your site.
+4. **Verify the original request.** Pass the device key, saved payload, enrolled service ID, response and current server time to `$auth->scan->verify()`. If the amount or recipient changes, cancel the pending request and ask the user to review a new one.
+
+The setup QR code contains a secret. The payment QR code contains the details to review. Keep the original payment payload exactly as issued, including the decimal precision.
+
+See how to [create a payment request](https://github.com/iexexchanger/authenticator-php/blob/HEAD/examples/create-scan-challenge.php) and [verify a withdrawal response](https://github.com/iexexchanger/authenticator-php/blob/HEAD/examples/verify-scan-response.php). The [operation guide](ARCHITECTURE.md#challenges) also covers payout destinations, security settings and role changes.
+
+### Answer a numeric challenge with OCRA
+
+Use OCRA when your site displays an eight-digit question and the user types it into the app to get a six-digit answer. The answer covers the question alone. Your server associates that question with the intended action.
+
+Keep all eight digits, including leading zeros. This [public OCRA example](https://www.rfc-editor.org/rfc/rfc6287#appendix-C) checks the answer.
 
 ```php
 <?php
@@ -175,28 +204,23 @@ if (!$matches) {
 }
 ```
 
-Use Scan when the user must review the operation itself. For example, `$auth->scan->forPayment()` prepares a payment challenge. Store its original bytes, the intended operation, owner and deadline. At verification, pass the saved bytes and the service ID from the trusted registration. Reconstructing the payload from form fields can change the exact amount or destination.
-
-For both flows, recheck the owner, expiry and unused state when committing the operation. See the [challenge guide](ARCHITECTURE.md#challenges) for the supported actions.
+For both Scan and OCRA, your server decides whether to execute the operation. Recheck the owner, expiry and unused status in the same transaction that records approval. See [how to accept a response once](SECURITY.md#consume-a-match-once).
 
 ## Handle failures
 
 | Outcome | Recommended action |
 | --- | --- |
-| `null` from a timed or counter verifier | Refuse the submission. Keep the stored position unchanged. |
-| `false` from OCRA or Scan | Refuse the operation. Never execute it on the strength of a client-supplied result. |
+| `null` from a timed or counter verifier | Refuse the submission. Keep the stored step or counter unchanged. |
+| `false` from OCRA or Scan | Refuse the operation. Always verify the response on the server. |
 | `AuthenticatorException` | Stop the operation. Handle invalid inputs, configuration and provider failures at the application boundary. Log a safe error category and correlation ID. |
-| A match followed by a failed commit | Withhold access. Reload authoritative state before deciding whether the user can try again. |
+| A match followed by a failed commit | Withhold access. Reload the device or pending operation before deciding whether the user can try again. |
 
-## Work with the source
+## Examples and further reading
 
-The [example directory](https://github.com/iexexchanger/authenticator-php/tree/HEAD/examples) contains standalone programs for enrollment, verification, recovery and approvals. From a source checkout, run the full suite and build the distribution archive.
+The [PHP examples](https://github.com/iexexchanger/authenticator-php/tree/HEAD/examples) cover enrollment, sign-in, recovery and approvals. Each runs independently with test data.
 
-```sh
-composer install
-composer check
-```
+- [Architecture](ARCHITECTURE.md) explains how the client selects a profile and processes a sign-in.
+- [Security](SECURITY.md) covers key storage, rate limits and concurrent requests.
+- [Changelog](CHANGELOG.md) lists changes to the SDK.
 
-The suite runs PHPUnit, PHPStan, Pint, the example programs and every PHP block in this guide. It also verifies the contents of `dist/authenticator-php.zip`.
-
-[Architecture and extension points](ARCHITECTURE.md) · [Credential handling and concurrency](SECURITY.md) · [Change history](CHANGELOG.md)
+To run the tests and examples from a source checkout, use `composer install` followed by `composer check`.
