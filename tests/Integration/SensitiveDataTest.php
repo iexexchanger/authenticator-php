@@ -29,12 +29,12 @@ final class SensitiveDataTest extends TestCase
     public function testSensitiveObjectsHideValuesAndRejectSerialization(): void
     {
         $authenticator = new Authenticator();
-        $totp = $authenticator->totp()->iex();
-        $enrollment = $totp->createEnrollment('Example', 'demo@example.test');
-        $frame = $totp->codeAt($enrollment->secret, 0);
-        $recovery = $authenticator->recoveryCodes()->generate(1)[0];
+        $totp = $authenticator->totp;
+        $enrollment = $totp->enroll('Example', 'demo@example.test');
+        $frame = $totp->generate($enrollment->secret, 0);
+        $recovery = $authenticator->recovery->generate(1)[0];
         $context = new ScanContext('demo', 0, 1);
-        $operation = $authenticator->scan()->forPayment($context, '1.50', 'USD', 'demo-user');
+        $operation = $authenticator->scan->forPayment($context, '1.50', 'USD', 'demo-user');
         $objects = [
             $enrollment,
             $enrollment->secret,
@@ -70,7 +70,7 @@ final class SensitiveDataTest extends TestCase
      */
     public function testSensitiveValuesRejectReconstruction(): void
     {
-        $secret = (new Authenticator())->totp()->iex()->generateSecret();
+        $secret = (new Authenticator())->totp->generateSecret();
 
         $this->expectException(LogicException::class);
         $secret->__unserialize([]);
@@ -91,12 +91,42 @@ final class SensitiveDataTest extends TestCase
         $marker = 'synthetic-sensitive-marker';
 
         try {
-            (new Authenticator())->enrollmentUris()->parse('otpauth://totp/user?secret=' . $marker);
+            (new Authenticator())->enrollment->parse('otpauth://totp/user?secret=' . $marker);
             self::fail('Unexpected acceptance of an invalid secret.');
         } catch (InvalidEnrollmentException $exception) {
             self::assertNull($exception->getPrevious());
             self::assertFalse(str_contains(print_r($exception->getTrace(), true), $marker));
             self::assertFalse(str_contains($exception->getMessage(), $marker));
+        } finally {
+            ini_set('zend.exception_ignore_args', $previous);
+        }
+    }
+
+    /**
+     * Keep a whole import batch hidden when a later record fails validation.
+     *
+     * Unlike a malformed single key, this failure originates from a mismatch
+     * between two issuer fields after successful URI decoding.
+     *
+     * @return void
+     */
+    public function testBatchErrorDoesNotExportOtherRegistrations(): void
+    {
+        $previous = ini_set('zend.exception_ignore_args', '0');
+        self::assertIsString($previous);
+        $key = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+        $links = [
+            'otpauth://totp/alice?secret=' . $key,
+            'otpauth://totp/demo:bob?secret=' . $key . '&issuer=unrelated',
+        ];
+
+        try {
+            (new Authenticator())->enrollment->parseBatch($links);
+            self::fail('Conflicting issuer accepted.');
+        } catch (InvalidEnrollmentException $exception) {
+            self::assertNull($exception->getPrevious());
+            self::assertFalse(str_contains(print_r($exception->getTrace(), true), $key));
+            self::assertFalse(str_contains($exception->getMessage(), $key));
         } finally {
             ini_set('zend.exception_ignore_args', $previous);
         }
@@ -109,7 +139,7 @@ final class SensitiveDataTest extends TestCase
      */
     public function testRecoveryBatch(): void
     {
-        $generator = (new Authenticator())->recoveryCodes();
+        $generator = (new Authenticator())->recovery;
         $codes = $generator->generate();
         self::assertCount(10, $codes);
         $seen = [];

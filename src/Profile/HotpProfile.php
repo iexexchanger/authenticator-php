@@ -26,4 +26,17 @@ final readonly class HotpProfile
     {
         CodeWidth::assertSupported($digits);
     }
+
+    /**
+     * Use the SHA-1 output size when issuing a new counter-based credential.
+     *
+     * The number of displayed digits and the starting counter have no effect
+     * on this size. A standard import keeps the key supplied by its issuer.
+     *
+     * @return 20 Number of fresh bytes used for RFC 4226 enrollment.
+     */
+    public function secretBytes(): int
+    {
+        return 20;
+    }
 }

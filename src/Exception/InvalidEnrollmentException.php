@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Exception;
 
 /**
- * A setup link, label or group of registrations violates the enrollment contract.
+ * Reject an incomplete, unsupported or inconsistent registration.
  *
- * A failed batch returns no partial results. Error messages omit the input link, its secret and the
- * associated account label.
+ * The same failure category covers labels, URI parameters, profile mismatch and
+ * batch limits. A rejected batch produces no usable partial result. Keep any
+ * existing credential until the whole replacement has been validated and confirmed.
  */
 final class InvalidEnrollmentException extends AuthenticatorException
 {

@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Challenge;
 
 /**
- * Distinguish granting a role from revoking it in an ADMIN request.
+ * Specify the direction of an administrative role change.
  *
- * The service selects this instruction before issuing the challenge. A response covers that choice
- * along with the role and target user.
+ * An ADMIN request binds this verb to the selected role and user identifier.
+ * Persist the intended action with the pending request so a later change to the
+ * account cannot turn one instruction into its opposite.
  */
 enum RoleAction: string
 {

@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Exception;
 
 /**
- * Base exception for SDK operations that could not be completed.
+ * Catch failures that prevent the SDK from completing a requested operation.
  *
- * Catch this type at the integration boundary when all configuration, input and processing errors
- * share a reporting policy. An incorrect user response is represented by null or false.
+ * At the application boundary, distinguish failures in configuration or local processing
+ * from an ordinary incorrect submission. An unmatched OTP returns null and an unmatched
+ * challenge returns false. Neither outcome warrants granting access or advancing state.
  */
 class AuthenticatorException extends \RuntimeException
 {

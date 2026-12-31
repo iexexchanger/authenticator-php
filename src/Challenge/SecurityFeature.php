@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Challenge;
 
 /**
- * Identify the account setting affected by a SECURITY operation.
+ * Name the protection setting shown during an account security review.
  *
- * The device receives the exact feature name alongside the enable or disable instruction. A new
- * feature requires explicit protocol support.
+ * These wire names are interpreted by the mobile device. A host adding a new
+ * setting must first agree on the corresponding display and protocol behavior
+ * before extending this closed list.
  */
 enum SecurityFeature: string
 {

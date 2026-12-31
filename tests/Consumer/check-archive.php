@@ -4,65 +4,44 @@ declare(strict_types=1);
 
 namespace IEXExchanger\Authenticator\Tests\Consumer;
 
-use PharData;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
 use RuntimeException;
-use SplFileInfo;
 
-// Compare the actual distribution with the SDK sources, even in a checkout that has no Git metadata.
-$packageRoot = dirname(__DIR__, 2);
-$archivePath = $argv[1] ?? $packageRoot . '/dist/authenticator-php.zip';
+require_once __DIR__ . '/Distribution.php';
 
-if (!is_file($archivePath)) {
-    throw new RuntimeException('Build the production archive before running the distribution check.');
+/*
+ * A supplied archive is inspected in place. Running the script without an
+ * argument builds a verified release and a separate checksum that can be
+ * distributed independently of its source checkout.
+ */
+$root = dirname(__DIR__, 2);
+$distribution = new Distribution($root);
+$archive = $argv[1] ?? null;
+
+if ($archive !== null) {
+    $distribution->verify($archive, $distribution->files());
+    echo "Archive contents match the runtime distribution.\n";
+
+    return;
 }
 
-$expectedFiles = [
-    'composer.json',
-    'README.md',
-    'ARCHITECTURE.md',
-    'CHANGELOG.md',
-    'SECURITY.md',
-    'docs/migration.md',
-    'docs/quickstart.ru.md',
-];
+$directory = $root . '/dist';
 
-$sourceDirectory = new RecursiveDirectoryIterator($packageRoot . '/src');
-$sourceFiles = new RecursiveIteratorIterator($sourceDirectory);
-
-foreach ($sourceFiles as $file) {
-    if (!$file instanceof SplFileInfo || !$file->isFile() || $file->getExtension() !== 'php') {
-        continue;
-    }
-
-    $relativePath = substr($file->getPathname(), strlen($packageRoot) + 1);
-    $expectedFiles[] = str_replace(DIRECTORY_SEPARATOR, '/', $relativePath);
+if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
+    throw new RuntimeException('Could not create the package output directory.');
 }
 
-$archive = new PharData($archivePath);
+$archive = $directory . '/authenticator-php.zip';
+$distribution->build($archive);
+$checksum = hash_file('sha256', $archive);
 
-if (count($archive) !== count($expectedFiles)) {
-    $message = sprintf(
-        'Expected %d distribution files, found %d. Check the Composer archive filters.',
-        count($expectedFiles),
-        count($archive),
-    );
-
-    throw new RuntimeException($message);
+if ($checksum === false) {
+    throw new RuntimeException('Could not compute a checksum for the production ZIP.');
 }
 
-foreach ($expectedFiles as $relativePath) {
-    if (!isset($archive[$relativePath])) {
-        throw new RuntimeException('Missing distribution file ' . $relativePath);
-    }
+$record = $checksum . '  ' . basename($archive) . "\n";
 
-    $original = file_get_contents($packageRoot . '/' . $relativePath);
-    $entry = $archive[$relativePath];
-
-    if ($original === false || $entry->getContent() !== $original) {
-        throw new RuntimeException('Distribution content differs from the source file ' . $relativePath);
-    }
+if (file_put_contents($archive . '.sha256', $record) !== strlen($record)) {
+    throw new RuntimeException('Could not write the production ZIP checksum.');
 }
 
-printf("Production archive verified against %d source and documentation files.\n", count($expectedFiles));
+echo "Verified dist/authenticator-php.zip and wrote its SHA-256 checksum.\n";

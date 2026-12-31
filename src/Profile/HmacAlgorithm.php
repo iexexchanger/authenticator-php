@@ -7,8 +7,9 @@ namespace IEXExchanger\Authenticator\Profile;
 /**
  * Identify the three HMAC digests supported by the TOTP engine.
  *
- * The backed value is the algorithm name accepted by hash_hmac(). Registration links use its uppercase
- * spelling. HOTP and the versioned iEX formats select their own fixed digest.
+ * An enum keeps the issuer's allowed algorithms independent of any additional
+ * names supported by the local hash provider. Its lowercase value is passed
+ * to hash_hmac(), while setup links use the uppercase protocol spelling.
  */
 enum HmacAlgorithm: string
 {

@@ -4,16 +4,21 @@ declare(strict_types=1);
 
 namespace IEXExchanger\Authenticator\Verification;
 
+use IEXExchanger\Authenticator\Exception\CodeGenerationException;
 use IEXExchanger\Authenticator\Exception\CounterExhaustedException;
 use IEXExchanger\Authenticator\Exception\InvalidCounterException;
 use IEXExchanger\Authenticator\Exception\InvalidProfileException;
 use IEXExchanger\Authenticator\Secret\SharedSecret;
 
 /**
- * Compare HOTP submissions against a caller-owned counter.
+ * Give a verification handler a narrow contract for event-based credentials.
  *
- * The result describes where a unique match occurred. Applying the proposed next counter exactly once
- * is the application's responsibility.
+ * Supply a resource with the original HOTP width. Each call starts from the
+ * device's stored counter, regardless of earlier checks on the same resource.
+ * A forward search can resynchronize a device that has skipped events.
+ *
+ * Two concurrent checks can agree on the same position. Only the application
+ * can ensure the proposed transition commits once for that credential.
  */
 interface CounterBasedCodeVerifier
 {
@@ -24,7 +29,7 @@ interface CounterBasedCodeVerifier
      * result never changes the caller's counter automatically.
      *
      * @param SharedSecret $secret Key belonging to the counter being checked.
-     * @param string $submittedCode Decimal code with its original width and leading zeros.
+     * @param string $code Decimal code with its original width and leading zeros.
      * @param int $expectedCounter First position still eligible for acceptance.
      * @param int $lookAhead Additional positions to check, from zero to ten.
      *
@@ -33,11 +38,12 @@ interface CounterBasedCodeVerifier
      * @throws InvalidCounterException If the expected counter is negative.
      * @throws CounterExhaustedException If the expected counter cannot advance.
      * @throws InvalidProfileException If the requested forward range is invalid.
+     * @throws CodeGenerationException If any candidate in the allowed range cannot be calculated.
      */
     #[\NoDiscard]
-    public function matchCode(
+    public function verify(
         #[\SensitiveParameter] SharedSecret $secret,
-        #[\SensitiveParameter] string $submittedCode,
+        #[\SensitiveParameter] string $code,
         int $expectedCounter,
         int $lookAhead = 0,
     ): ?CounterMatch;

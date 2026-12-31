@@ -6,17 +6,29 @@ use IEXExchanger\Authenticator\Authenticator;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-// Keep the eight-digit question as a string so that the leading zeros in this RFC 6287 example survive.
-$secret = Authenticator::secrets()->fromBytes('12345678901234567890');
+$auth = new Authenticator();
+$secret = $auth->secrets->fromBytes('12345678901234567890');
 
-$isValid = Authenticator::ocra()->verify(
+/*
+ * This public RFC 6287 example uses the QN08 suite. Save the original
+ * question with its pending operation and expiry. Casting it to an
+ * integer would lose seven of the eight required characters.
+ */
+$question = '00000000';
+$response = '237653';
+
+$matches = $auth->ocra->verify(
     secret: $secret,
-    question: '00000000',
-    response: '237653',
+    question: $question,
+    response: $response,
 );
 
-if (!$isValid) {
-    throw new RuntimeException('The OCRA example did not match.');
+if (!$matches) {
+    throw new RuntimeException('The RFC 6287 reference answer did not match.');
 }
 
-echo "The OCRA response matched.\n";
+/*
+ * The host checks the pending record's owner and deadline and consumes
+ * the question atomically. No operation is executed in this example.
+ */
+echo "The OCRA response matched the original eight-digit question.\n";

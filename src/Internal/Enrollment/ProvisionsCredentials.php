@@ -5,11 +5,9 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Internal\Enrollment;
 
 use IEXExchanger\Authenticator\Enrollment\Enrollment;
-use IEXExchanger\Authenticator\Enrollment\EnrollmentUriParser;
 use IEXExchanger\Authenticator\Exception\CodeGenerationException;
 use IEXExchanger\Authenticator\Exception\InvalidEnrollmentException;
 use IEXExchanger\Authenticator\Internal\RandomBytes;
-use IEXExchanger\Authenticator\Internal\Secret\SecretLengthPolicy;
 use IEXExchanger\Authenticator\Profile\ChallengeProfile;
 use IEXExchanger\Authenticator\Profile\HotpProfile;
 use IEXExchanger\Authenticator\Profile\LetterCodeProfile;
@@ -18,57 +16,58 @@ use IEXExchanger\Authenticator\Profile\TotpProfile;
 use IEXExchanger\Authenticator\Secret\SharedSecret;
 
 /**
- * Use the same module settings to issue independent keys and restore existing registrations.
+ * Connect credential resources to the same issuance and import rules.
  *
- * Each module declares its own enrollment arguments, such as a service ID or a starting counter.
- * The two operations shared here depend only on the immutable credential profile.
+ * Each resource defines its own enrollment input, such as an initial counter
+ * or service ID. Issuance and restoration rely solely on its selected profile
+ * and never need a reference back to the SDK entry point.
  *
  * @internal
  */
 trait ProvisionsCredentials
 {
     /**
-     * Identify the protocol and settings selected when the caller constructed this module.
+     * Supply the issuing policy used by this resource for every credential.
      *
-     * @return TotpProfile|HotpProfile|MixedCodeProfile|LetterCodeProfile|ChallengeProfile Trusted configuration.
+     * A narrower return type on each implementation keeps profile-specific
+     * fields visible to callers and static analysis.
+     *
+     * @return TotpProfile|HotpProfile|MixedCodeProfile|LetterCodeProfile|ChallengeProfile Trusted settings.
      */
     abstract public function profile(): TotpProfile|HotpProfile|MixedCodeProfile|LetterCodeProfile|ChallengeProfile;
 
     /**
-     * Issue a standalone key without constructing a registration link.
+     * Generate an independent secret when the application manages its own setup format.
      *
-     * Every call obtains fresh random bytes. Use enroll() instead when a device needs a
-     * setup URI and a manual key for the same credential. The module retains neither.
+     * Use enroll() for a complete registration. Calling this operation again
+     * creates a different credential from any previously displayed link.
      *
-     * @return SharedSecret A new binary key of the size required for this profile.
+     * @return SharedSecret Fresh binary material sized by the selected protocol.
      *
-     * @throws CodeGenerationException If the operating system cannot supply secure randomness.
+     * @throws CodeGenerationException If the operating system cannot produce secure random bytes.
      */
     final public function generateSecret(): SharedSecret
     {
-        $byteLength = SecretLengthPolicy::issuanceBytes($this->profile());
-        $keyBytes = RandomBytes::generate($byteLength);
+        $length = $this->profile()->secretBytes();
 
-        return new SharedSecret($keyBytes);
+        return new SharedSecret(RandomBytes::generate($length));
     }
 
     /**
-     * Restore a registration under the module's trusted profile without rotating its key.
+     * Restore an existing registration under the resource's trusted policy.
      *
-     * The protocol and encoded parameters must agree. The selected key policy still applies
-     * even when the URI cannot express it. The caller must check the account or Scan service
-     * identity and preserve any more recent application state, including the HOTP counter.
+     * A setup link cannot override local key requirements. The host must
+     * compare the returned identity to the intended account and preserve
+     * any more recent acceptance history or counter it already holds.
      *
-     * @param string $uri Complete setup link for a previously provisioned credential.
+     * @param string $uri Complete original setup link, with its embedded secret.
      *
-     * @return Enrollment Validated registration with the original key, label and initial counter.
+     * @return Enrollment Registration carrying this resource's exact profile and the imported key.
      *
-     * @throws InvalidEnrollmentException If the link is malformed or conflicts with the selected profile.
+     * @throws InvalidEnrollmentException If any URI field conflicts with the selected policy.
      */
     final public function import(#[\SensitiveParameter] string $uri): Enrollment
     {
-        $parser = new EnrollmentUriParser();
-
-        return $parser->parse($uri, expectedProfile: $this->profile());
+        return LinkCodec::read($uri, expected: $this->profile());
     }
 }

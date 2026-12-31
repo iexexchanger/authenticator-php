@@ -8,11 +8,13 @@ use IEXExchanger\Authenticator\Authenticator;
 use IEXExchanger\Authenticator\Challenge\ScanContext;
 use IEXExchanger\Authenticator\Exception\InvalidEnrollmentException;
 use IEXExchanger\Authenticator\Exception\InvalidSecretException;
-use IEXExchanger\Authenticator\Otp\Totp;
-use IEXExchanger\Authenticator\Otp\TotpFactory;
 use IEXExchanger\Authenticator\Profile\ChallengeProfile;
 use IEXExchanger\Authenticator\Profile\HmacAlgorithm;
+use IEXExchanger\Authenticator\Profile\HotpProfile;
+use IEXExchanger\Authenticator\Profile\LetterCodeProfile;
+use IEXExchanger\Authenticator\Profile\MixedCodeProfile;
 use IEXExchanger\Authenticator\Profile\TotpProfile;
+use IEXExchanger\Authenticator\Resources\Totp;
 use IEXExchanger\Authenticator\Verification\TimeStepWindow;
 use PHPUnit\Framework\TestCase;
 
@@ -27,6 +29,21 @@ final class ModuleApiTest extends TestCase
     private const string SHA1_KEY = '12345678901234567890';
     private const string SHA256_KEY = '12345678901234567890123456789012';
 
+    private Authenticator $auth;
+
+    /**
+     * Build a fresh client per scenario so every assertion exercises the public assembly path.
+     *
+     * Multiple device policies within a scenario deliberately share this client, which
+     * exposes any accidental configuration changes between resource selections.
+     *
+     * @return void
+     */
+    protected function setUp(): void
+    {
+        $this->auth = new Authenticator();
+    }
+
     /**
      * Check the default login path at the last second of an interval and immediately afterwards.
      *
@@ -34,8 +51,8 @@ final class ModuleApiTest extends TestCase
      */
     public function testDefaultTotpIsReadyWithoutASecondSelector(): void
     {
-        $totp = Authenticator::totp();
-        $secret = Authenticator::secrets()->fromBytes(self::SHA256_KEY);
+        $totp = $this->auth->totp;
+        $secret = $this->auth->secrets->fromBytes(self::SHA256_KEY);
         $frame = $totp->generate(secret: $secret, unixSeconds: 59);
 
         self::assertSame(Totp::class, $totp::class);
@@ -62,40 +79,40 @@ final class ModuleApiTest extends TestCase
      */
     public function testExplicitProfilesAreIndependentOfTheDefault(): void
     {
-        $key = Authenticator::secrets()->fromBytes(self::SHA1_KEY);
-        $compatible = Authenticator::totp(profile: TotpProfile::compatible());
-        $custom = Authenticator::totp(new TotpProfile(HmacAlgorithm::Sha256, 8, 30));
+        $key = $this->auth->secrets->fromBytes(self::SHA1_KEY);
+        $compatible = $this->auth->forProfile(TotpProfile::compatible());
+        $custom = $this->auth->forProfile(new TotpProfile(HmacAlgorithm::Sha256, 8, 30));
 
         self::assertSame(0, $compatible->verify($key, '755224', 0)?->matchedStep);
         self::assertSame(8, strlen($custom->generate($key, 0)->code->reveal()));
         self::assertSame(0, $compatible->verify($key, '755224', 0)->matchedStep);
 
         $this->expectException(InvalidSecretException::class);
-        Authenticator::totp()->generate($key, 0);
+        $this->auth->totp->generate($key, 0);
     }
 
     /**
      * Inspect trusted settings before issuance, without generating a key or a setup link.
      *
-     * A module must retain its original immutable configuration after another profile is
-     * selected or a legacy selector is used on that same module.
+     * A resource must retain its original policy when a different stored profile is
+     * selected for another account using the same client.
      *
      * @return void
      */
     public function testProfilesAreInspectableWithoutIssuingACredential(): void
     {
         $profile = new TotpProfile(algorithm: HmacAlgorithm::Sha512, digits: 7, periodSeconds: 45);
-        $module = Authenticator::totp($profile);
-        $compatible = $module->compatible();
+        $module = $this->auth->forProfile($profile);
+        $compatible = $this->auth->forProfile(TotpProfile::compatible());
 
         self::assertSame($profile, $module->profile());
         self::assertEquals(TotpProfile::compatible(), $compatible->profile());
-        self::assertEquals(TotpProfile::iex(), Authenticator::totp()->profile());
-        self::assertSame(7, Authenticator::hotp(7)->profile()->digits);
-        self::assertSame(8, Authenticator::mixedCodes()->profile()->length);
-        self::assertSame(6, Authenticator::letterCodes(6)->profile()->length);
-        self::assertSame(ChallengeProfile::OcraQn08, Authenticator::ocra()->profile());
-        self::assertSame(ChallengeProfile::ScanV1, Authenticator::scan()->profile());
+        self::assertEquals(TotpProfile::iex(), $this->auth->totp->profile());
+        self::assertSame(7, $this->auth->forProfile(new HotpProfile(7))->profile()->digits);
+        self::assertSame(8, $this->auth->mixed->profile()->length);
+        self::assertSame(6, $this->auth->forProfile(new LetterCodeProfile(6))->profile()->length);
+        self::assertSame(ChallengeProfile::OcraQn08, $this->auth->ocra->profile());
+        self::assertSame(ChallengeProfile::ScanV1, $this->auth->scan->profile());
     }
 
     /**
@@ -106,13 +123,13 @@ final class ModuleApiTest extends TestCase
     public function testEnrollmentAndImportPreserveTheSelectedProfile(): void
     {
         $profile = new TotpProfile(algorithm: HmacAlgorithm::Sha512, digits: 7, periodSeconds: 45);
-        $totp = Authenticator::totp($profile);
+        $totp = $this->auth->forProfile($profile);
         $registration = $totp->enroll(issuer: 'Example', accountName: 'team@example.test');
-        $imported = Authenticator::enrollmentUris()->parse($registration->uri->reveal());
+        $imported = $this->auth->enrollment->parse($registration->uri->reveal());
 
         self::assertInstanceOf(TotpProfile::class, $imported->profile);
         self::assertEquals($profile, $imported->profile);
-        $restored = Authenticator::totp($imported->profile);
+        $restored = $this->auth->forProfile($imported->profile);
         $frame = $restored->generate($imported->secret, 90);
 
         self::assertSame(135, $frame->expiresAt);
@@ -127,8 +144,8 @@ final class ModuleApiTest extends TestCase
      */
     public function testHotpReturnsTheSuccessorOfTheActualMatch(): void
     {
-        $hotp = Authenticator::hotp();
-        $secret = Authenticator::secrets()->fromBytes(self::SHA1_KEY);
+        $hotp = $this->auth->hotp;
+        $secret = $this->auth->secrets->fromBytes(self::SHA1_KEY);
 
         self::assertSame(0, $hotp->enroll('Example', 'demo')->initialCounter);
         self::assertSame('755224', $hotp->generate(secret: $secret, counter: 0)->reveal());
@@ -147,9 +164,9 @@ final class ModuleApiTest extends TestCase
      */
     public function testTextModulesShareTheTimedContract(): void
     {
-        $secret = Authenticator::secrets()->fromBytes(self::SHA256_KEY);
-        $mixed = Authenticator::mixedCodes();
-        $letters = Authenticator::letterCodes();
+        $secret = $this->auth->secrets->fromBytes(self::SHA256_KEY);
+        $mixed = $this->auth->mixed;
+        $letters = $this->auth->letters;
 
         self::assertSame(0, $mixed->verify($secret, 'LCV56P3S', 0)?->matchedStep);
         self::assertSame(0, $letters->verify($secret, 'EEUIWYXA', 0)?->matchedStep);
@@ -165,14 +182,14 @@ final class ModuleApiTest extends TestCase
      */
     public function testChallengeModulesUseExactOriginalInputs(): void
     {
-        $ocra = Authenticator::ocra();
-        $ocraSecret = Authenticator::secrets()->fromBytes(self::SHA1_KEY);
+        $ocra = $this->auth->ocra;
+        $ocraSecret = $this->auth->secrets->fromBytes(self::SHA1_KEY);
         self::assertTrue($ocra->verify(secret: $ocraSecret, question: '00000000', response: '237653'));
         self::assertFalse($ocra->verify($ocraSecret, '0', '237653'));
         self::assertSame('demo', $ocra->enroll('Example', 'demo')->accountName);
 
-        $scan = Authenticator::scan();
-        $scanSecret = Authenticator::secrets()->fromBytes(self::SHA256_KEY);
+        $scan = $this->auth->scan;
+        $scanSecret = $this->auth->secrets->fromBytes(self::SHA256_KEY);
         $payload = 'IEX-SIGN-1|demo|PAY|45.12|USD|A-24|0123456789abcdef0123456789abcdef|160';
 
         self::assertSame('demo', $scan->enroll(serviceId: 'demo')->serviceId);
@@ -194,14 +211,14 @@ final class ModuleApiTest extends TestCase
      */
     public function testSupportingModulesAreAvailableFromTheSameEntryPoint(): void
     {
-        $registration = Authenticator::totp()->enroll('Example', 'demo');
-        $parsed = Authenticator::enrollmentUris()->parseIexTotp($registration->uri->reveal());
-        $scan = Authenticator::scan()->forPayment(new ScanContext('demo', 40, 160), '45.12', 'USD', 'A-24');
+        $registration = $this->auth->totp->enroll('Example', 'demo');
+        $parsed = $this->auth->totp->import($registration->uri->reveal());
+        $scan = $this->auth->scan->forPayment(new ScanContext('demo', 40, 160), '45.12', 'USD', 'A-24');
 
         self::assertSame(32, strlen($parsed->secret->revealBytes()));
-        self::assertStringStartsWith("\x89PNG\r\n\x1a\n", Authenticator::qr()->renderPng($parsed->uri));
-        self::assertStringStartsWith("\x89PNG\r\n\x1a\n", Authenticator::qr()->renderPng($scan));
-        self::assertCount(10, Authenticator::recoveryCodes()->generate());
+        self::assertStringStartsWith("\x89PNG\r\n\x1a\n", $this->auth->qr->renderPng($parsed->uri));
+        self::assertStringStartsWith("\x89PNG\r\n\x1a\n", $this->auth->qr->renderPng($scan));
+        self::assertCount(10, $this->auth->recovery->generate());
     }
 
     /**
@@ -216,14 +233,14 @@ final class ModuleApiTest extends TestCase
     {
         $sha512 = new TotpProfile(algorithm: HmacAlgorithm::Sha512, digits: 8, periodSeconds: 30);
         $cases = [
-            [Authenticator::totp(), 32],
-            [Authenticator::totp(TotpProfile::compatible()), 20],
-            [Authenticator::totp($sha512), 64],
-            [Authenticator::hotp(), 20],
-            [Authenticator::mixedCodes(), 32],
-            [Authenticator::letterCodes(), 32],
-            [Authenticator::ocra(), 20],
-            [Authenticator::scan(), 32],
+            [$this->auth->totp, 32],
+            [$this->auth->forProfile(TotpProfile::compatible()), 20],
+            [$this->auth->forProfile($sha512), 64],
+            [$this->auth->hotp, 20],
+            [$this->auth->mixed, 32],
+            [$this->auth->letters, 32],
+            [$this->auth->ocra, 20],
+            [$this->auth->scan, 32],
         ];
 
         foreach ($cases as [$module, $expectedBytes]) {
@@ -233,7 +250,7 @@ final class ModuleApiTest extends TestCase
         }
 
         $uri = 'otpauth://totp/demo?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=SHA512&digits=8&period=30';
-        $registration = Authenticator::totp($sha512)->import($uri);
+        $registration = $this->auth->forProfile($sha512)->import($uri);
 
         self::assertTrue(hash_equals(self::SHA1_KEY, $registration->secret->revealBytes()));
     }
@@ -246,13 +263,13 @@ final class ModuleApiTest extends TestCase
     public function testModulesImportTheirOwnRegistrations(): void
     {
         $modules = [
-            Authenticator::totp(),
-            Authenticator::totp(TotpProfile::compatible()),
-            Authenticator::totp(new TotpProfile(HmacAlgorithm::Sha512, 7, 45)),
-            Authenticator::hotp(7),
-            Authenticator::mixedCodes(6),
-            Authenticator::letterCodes(7),
-            Authenticator::ocra(),
+            $this->auth->totp,
+            $this->auth->forProfile(TotpProfile::compatible()),
+            $this->auth->forProfile(new TotpProfile(HmacAlgorithm::Sha512, 7, 45)),
+            $this->auth->forProfile(new HotpProfile(7)),
+            $this->auth->forProfile(new MixedCodeProfile(6)),
+            $this->auth->forProfile(new LetterCodeProfile(7)),
+            $this->auth->ocra,
         ];
 
         foreach ($modules as $module) {
@@ -265,7 +282,7 @@ final class ModuleApiTest extends TestCase
             self::assertTrue(hash_equals($original->uri->reveal(), $imported->uri->reveal()));
         }
 
-        $scan = Authenticator::scan();
+        $scan = $this->auth->scan;
         $registration = $scan->enroll('demo');
         $restored = $scan->import($registration->uri->reveal());
 
@@ -280,23 +297,23 @@ final class ModuleApiTest extends TestCase
      */
     public function testModuleImportRejectsOtherProfilesAndWrongKeyLengths(): void
     {
-        $totp = Authenticator::totp();
-        $compatible = Authenticator::totp(TotpProfile::compatible());
-        $hotp = Authenticator::hotp();
-        $mixed = Authenticator::mixedCodes();
-        $letters = Authenticator::letterCodes();
-        $ocra = Authenticator::ocra();
-        $scan = Authenticator::scan();
+        $totp = $this->auth->totp;
+        $compatible = $this->auth->forProfile(TotpProfile::compatible());
+        $hotp = $this->auth->hotp;
+        $mixed = $this->auth->mixed;
+        $letters = $this->auth->letters;
+        $ocra = $this->auth->ocra;
+        $scan = $this->auth->scan;
         $strict = $totp->enroll('Example', 'demo')->uri->reveal();
         $shortKey = 'otpauth://totp/demo?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=SHA256&digits=8&period=30';
 
         $cases = [
             [$totp, $shortKey],
             [$compatible, $strict],
-            [Authenticator::totp(new TotpProfile(HmacAlgorithm::Sha256, 8, 45)), $strict],
-            [$hotp, Authenticator::hotp(8)->enroll('Example', 'demo')->uri->reveal()],
-            [$mixed, Authenticator::mixedCodes(6)->enroll('Example', 'demo')->uri->reveal()],
-            [$letters, Authenticator::letterCodes(6)->enroll('Example', 'demo')->uri->reveal()],
+            [$this->auth->forProfile(new TotpProfile(HmacAlgorithm::Sha256, 8, 45)), $strict],
+            [$hotp, $this->auth->forProfile(new HotpProfile(8))->enroll('Example', 'demo')->uri->reveal()],
+            [$mixed, $this->auth->forProfile(new MixedCodeProfile(6))->enroll('Example', 'demo')->uri->reveal()],
+            [$letters, $this->auth->forProfile(new LetterCodeProfile(6))->enroll('Example', 'demo')->uri->reveal()],
             [$letters, $mixed->enroll('Example', 'demo')->uri->reveal()],
             [$mixed, $letters->enroll('Example', 'demo')->uri->reveal()],
             [$ocra, $scan->enroll('demo')->uri->reveal()],
@@ -311,33 +328,5 @@ final class ModuleApiTest extends TestCase
                 self::assertStringNotContainsString($uri, $exception->getMessage());
             }
         }
-    }
-
-    /**
-     * Preserve the original factory type, instance syntax and named arguments for deployed callers.
-     *
-     * @return void
-     */
-    public function testOriginalTOTPFactoryCanStillBePassedToAnExistingConsumer(): void
-    {
-        $sdk = new Authenticator();
-        $totp = $this->legacyVerifier($sdk->totp());
-        $secret = $sdk->secrets()->fromBytes(bytes: self::SHA256_KEY);
-        $result = $totp->matchCode(secret: $secret, submittedCode: '46119246', unixSeconds: 59);
-
-        self::assertSame(1, $result?->matchedStep);
-        self::assertSame('46119246', $this->legacyVerifier(new TotpFactory())->codeAt($secret, 59)->code->reveal());
-    }
-
-    /**
-     * Model a consumer whose public parameter type predates the direct module API.
-     *
-     * @param TotpFactory $factory Original selector passed by an integrating application.
-     *
-     * @return Totp The explicit strict module requested by the original consumer.
-     */
-    private function legacyVerifier(TotpFactory $factory): Totp
-    {
-        return $factory->iex();
     }
 }

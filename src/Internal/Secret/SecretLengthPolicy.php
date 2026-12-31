@@ -6,7 +6,6 @@ namespace IEXExchanger\Authenticator\Internal\Secret;
 
 use IEXExchanger\Authenticator\Exception\InvalidSecretException;
 use IEXExchanger\Authenticator\Profile\ChallengeProfile;
-use IEXExchanger\Authenticator\Profile\HmacAlgorithm;
 use IEXExchanger\Authenticator\Profile\HotpProfile;
 use IEXExchanger\Authenticator\Profile\LetterCodeProfile;
 use IEXExchanger\Authenticator\Profile\MixedCodeProfile;
@@ -14,90 +13,61 @@ use IEXExchanger\Authenticator\Profile\TotpProfile;
 use IEXExchanger\Authenticator\Secret\SharedSecret;
 
 /**
- * Enforce the distinction between standard OTP key sizes and fixed iEX key sizes.
+ * Distinguish general binary key limits from a protocol's fixed-key policy.
  *
- * All lengths refer to binary data. A 32-character Base32 string represents only 20 bytes and cannot
- * satisfy a 32-byte profile.
+ * Profiles define the size of a newly issued key. Existing standard numeric
+ * credentials can use another supported size, while iEX and challenge profiles
+ * bind their keys to a single exact byte count.
  *
  * @internal
  */
 final class SecretLengthPolicy
 {
+    private const int MIN_BYTES = 16;
     public const int MAX_BYTES = 1024;
 
     /**
-     * Check the import limits shared by the standard TOTP and HOTP profiles.
+     * Check the decoded size common to every key representation.
      *
-     * @param int $byteLength Length after decoding any transport representation.
+     * A manual Base32 value has a different length from the binary key, so
+     * the public import operations converge here only after any decoding.
      *
-     * @return void
+     * @param int $byteLength Number of raw octets supplied to the key wrapper.
      *
-     * @throws InvalidSecretException If the key falls outside the supported range of 16 to 1,024 bytes.
+     * @return void Successful completion admits the key to general processing.
+     *
+     * @throws InvalidSecretException If fewer than 16 or more than 1,024 bytes were supplied.
      */
     public static function validate(int $byteLength): void
     {
-        if ($byteLength < 16 || $byteLength > self::MAX_BYTES) {
+        if ($byteLength < self::MIN_BYTES || $byteLength > self::MAX_BYTES) {
             throw new InvalidSecretException('A key must contain between 16 and 1024 bytes.');
         }
     }
 
     /**
-     * Determine the number of random bytes to issue before encoding a setup key.
+     * Require the selected protocol's key size at both import and calculation time.
      *
-     * Standard numeric credentials use the digest output size. The two text protocols
-     * use SHA-256 independently of the number of characters shown to the user.
+     * Standard HOTP and non-strict TOTP preserve an existing issuer's key.
+     * Other credentials use the same byte count for issuance and restoration,
+     * independent of code width, account labels or URI metadata.
      *
-     * @param TotpProfile|HotpProfile|MixedCodeProfile|LetterCodeProfile|ChallengeProfile $profile Selected protocol.
+     * @param SharedSecret $secret Binary material already within the shared import bounds.
+     * @param TotpProfile|HotpProfile|MixedCodeProfile|LetterCodeProfile|ChallengeProfile $profile Trusted settings.
      *
-     * @return 20|32|64 The size of a newly issued key in bytes.
-     */
-    public static function issuanceBytes(
-        TotpProfile|HotpProfile|MixedCodeProfile|LetterCodeProfile|ChallengeProfile $profile,
-    ): int {
-        if ($profile instanceof TotpProfile) {
-            return $profile->algorithm->secretBytes();
-        }
-
-        if ($profile instanceof HotpProfile) {
-            return HmacAlgorithm::Sha1->secretBytes();
-        }
-
-        if ($profile instanceof ChallengeProfile) {
-            return $profile->secretBytes();
-        }
-
-        return HmacAlgorithm::Sha256->secretBytes();
-    }
-
-    /**
-     * Enforce fixed protocol sizes at enrollment, import and calculation time.
+     * @return void Successful completion permits this protocol to use the supplied key.
      *
-     * SharedSecret has already checked the general byte limits. Standard HOTP and TOTP
-     * accept the issuer's original size within those limits. Fixed-size profiles reject
-     * any other length before a response is calculated.
-     *
-     * @param SharedSecret $secret Key in its original binary representation.
-     * @param TotpProfile|HotpProfile|MixedCodeProfile|LetterCodeProfile|ChallengeProfile $profile Trusted policy.
-     *
-     * @return void
-     *
-     * @throws InvalidSecretException If a fixed-size profile requires a different number of bytes.
+     * @throws InvalidSecretException If the key length differs from the fixed profile size.
      */
     public static function validateForProfile(
         #[\SensitiveParameter] SharedSecret $secret,
         TotpProfile|HotpProfile|MixedCodeProfile|LetterCodeProfile|ChallengeProfile $profile,
     ): void {
-        if ($profile instanceof HotpProfile) {
+        if ($profile instanceof HotpProfile || ($profile instanceof TotpProfile && !$profile->requiresIexKey)) {
             return;
         }
 
-        if ($profile instanceof TotpProfile && !$profile->requiresIexKey) {
-            return;
-        }
-
-        $requiredBytes = self::issuanceBytes($profile);
-
-        if (strlen($secret->revealBytes()) !== $requiredBytes) {
+        if (strlen($secret->revealBytes()) !== $profile->secretBytes()) {
             throw new InvalidSecretException('Key length does not match the selected profile.');
         }
     }

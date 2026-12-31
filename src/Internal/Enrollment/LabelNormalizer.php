@@ -8,10 +8,11 @@ use IEXExchanger\Authenticator\Exception\InvalidEnrollmentException;
 use Normalizer;
 
 /**
- * Normalize registration labels to the same Unicode form used by the mobile parser.
+ * Apply the mobile account-label rules before deriving canonical identity.
  *
- * The explicit character ranges match the device rules for control, bidirectional and
- * default-ignorable characters. The byte limit applies both before and after NFC normalization.
+ * Label limits count UTF-8 bytes. The device excludes control characters,
+ * direction overrides and specified invisible ranges from issuer and account
+ * names. Preserve the explicit ranges across Unicode library revisions.
  *
  * @internal
  */
@@ -25,62 +26,20 @@ final class LabelNormalizer
         . '\x{1BCA0}-\x{1BCA3}\x{1D173}-\x{1D17A}\x{E0000}-\x{E0FFF}]/u';
 
     /**
-     * Keep search hints separate from the service identity and reject URLs and credentials.
+     * Trim only Unicode space separators and normalize a validated label to NFC.
      *
-     * @param string $hostname DNS name in Unicode or ASCII, with no scheme, port or path.
+     * Validate the original text before trimming. Check both byte lengths
+     * because canonical normalization can expand a combining sequence.
      *
-     * @return string Lowercase hostname suitable for the optional iex_domain field.
+     * @param string $text Decoded account name or issuer without an embedded colon.
      *
-     * @throws InvalidEnrollmentException If the input does not fit the device hostname grammar.
-     */
-    public static function searchDomain(#[\SensitiveParameter] string $hostname): string
-    {
-        if ($hostname === '' || strlen($hostname) > 4096 || preg_match('/[\p{Cc}\p{Z}]/u', $hostname) !== 0) {
-            throw new InvalidEnrollmentException('Invalid search domain.');
-        }
-
-        $hostname = idn_to_ascii(
-            $hostname,
-            IDNA_NONTRANSITIONAL_TO_ASCII | IDNA_USE_STD3_RULES | IDNA_CHECK_BIDI | IDNA_CHECK_CONTEXTJ,
-            INTL_IDNA_VARIANT_UTS46,
-        );
-
-        if ($hostname === false || strlen($hostname) > 253 || !str_contains($hostname, '.')) {
-            throw new InvalidEnrollmentException('Invalid search domain.');
-        }
-
-        $labels = explode('.', strtolower($hostname));
-
-        foreach ($labels as $label) {
-            if (preg_match('/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/', $label) !== 1) {
-                throw new InvalidEnrollmentException('Invalid search domain label.');
-            }
-        }
-
-        $suffix = $labels[array_key_last($labels)];
-
-        if (!str_starts_with($suffix, 'xn--') && preg_match('/\A[a-z]+\z/', $suffix) !== 1) {
-            throw new InvalidEnrollmentException('Invalid search domain suffix.');
-        }
-
-        return implode('.', $labels);
-    }
-
-    /**
-     * Validate the original label before removing surrounding spaces.
+     * @return string Nonempty NFC text preserving visible case and interior spacing.
      *
-     * The order matters because trimming a control character could otherwise conceal invalid input.
-     * Preserve the case of visible text and all interior spaces.
-     *
-     * @param string $text A decoded issuer or account component without a structural colon.
-     *
-     * @return string A nonempty NFC label of at most 192 UTF-8 bytes.
-     *
-     * @throws InvalidEnrollmentException If the text is empty, ambiguous, malformed or exceeds the size limit.
+     * @throws InvalidEnrollmentException If forbidden characters, invalid UTF-8 or length limits prevent use.
      */
     public static function normalize(#[\SensitiveParameter] string $text): string
     {
-        if (strlen($text) > EnrollmentFields::MAX_URI_BYTES || preg_match(self::FORBIDDEN, $text) !== 0) {
+        if (strlen($text) > LinkCodec::MAX_BYTES || preg_match(self::FORBIDDEN, $text) !== 0) {
             throw new InvalidEnrollmentException('Invalid label characters.');
         }
 

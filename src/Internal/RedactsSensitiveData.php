@@ -7,57 +7,72 @@ namespace IEXExchanger\Authenticator\Internal;
 use LogicException;
 
 /**
- * Prevent accidental disclosure when application diagnostics inspect credential objects.
+ * Give credentials and results containing credentials one diagnostic policy.
  *
- * The same policy applies to nested results such as an enrollment containing both a key and an encoded
- * URI. Explicit disclosure methods remain available to trusted application code.
+ * Ordinary JSON and debug output use a constant marker. Native serialization
+ * fails explicitly because restoring a placeholder as a live credential would
+ * be ambiguous. Explicitly exported values remain the host's responsibility.
  *
  * @internal
  */
 trait RedactsSensitiveData
 {
+    private const string MARKER = '[REDACTED]';
+
     /**
-     * Replace all object properties in debug output, including account labels and nested credentials.
+     * Hide the complete object when PHP asks for a diagnostic representation.
      *
-     * @return array{value: string} A fixed marker independent of the contents or their length.
+     * Redacting the enclosing registration also keeps its account labels and
+     * nested credential wrappers out of common print and dump operations.
+     *
+     * @return array{value: string} Fixed diagnostic shape independent of the payload and its size.
      */
-    public function __debugInfo(): array
+    final public function __debugInfo(): array
     {
-        return ['value' => '[REDACTED]'];
+        return ['value' => self::MARKER];
     }
 
     /**
-     * Prevent a parent response object from exporting private data through json_encode().
+     * Replace the object wherever it appears within a JSON document.
      *
-     * @return string A constant redaction marker suitable for nested JSON values.
+     * This covers a registration nested inside an application response as
+     * well as standalone protected values passed directly to json_encode().
+     *
+     * @return string Constant disclosure marker without any credential metadata.
      */
-    public function jsonSerialize(): string
+    final public function jsonSerialize(): string
     {
-        return '[REDACTED]';
+        return self::MARKER;
     }
 
     /**
-     * Block implicit export into queues, caches or other serialized object graphs.
+     * Stop an implicit export before PHP traverses private or nested fields.
      *
-     * @return never
+     * Queue and cache integrations must select the information they intend
+     * to retain and apply their own storage protections to any disclosed bytes.
      *
-     * @throws LogicException On every attempt to serialize a sensitive object.
+     * @return never No native serialized form exists for protected objects.
+     *
+     * @throws LogicException Whenever PHP requests a serialization payload.
      */
-    public function __serialize(): never
+    final public function __serialize(): never
     {
         throw new LogicException('Sensitive data cannot be serialized.');
     }
 
     /**
-     * Reject reconstruction through PHP's serialization format before accepting any properties.
+     * Reject reconstruction without invoking any validation or decoding hook.
      *
-     * @param array<array-key, mixed> $data Untrusted property values supplied by the PHP runtime.
+     * Restoring a credential requires an explicit representation and normal
+     * profile checks. Native object graphs provide neither guarantee.
      *
-     * @return never
+     * @param array<array-key, mixed> $data Untrusted object fields supplied by PHP.
      *
-     * @throws LogicException On every attempt to bypass the normal construction path.
+     * @return never No field from the supplied graph is accepted.
+     *
+     * @throws LogicException Whenever PHP or an application requests reconstruction.
      */
-    public function __unserialize(#[\SensitiveParameter] array $data): never
+    final public function __unserialize(#[\SensitiveParameter] array $data): never
     {
         throw new LogicException('Sensitive data cannot be unserialized.');
     }

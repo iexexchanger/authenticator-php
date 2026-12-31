@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Exception;
 
 /**
- * The optional PNG backend or one of its required extensions is unavailable.
+ * Report a missing prerequisite of the optional local image backend.
  *
- * Enrollment and code verification remain usable. The caller can provide another trusted
- * implementation of the QR rendering contract.
+ * A host may supply a trusted renderer when constructing its client or install
+ * the required encoder and extensions. Generating and checking codes remains
+ * independent of the image backend.
  */
 final class QrRendererUnavailableException extends QrRenderingException
 {

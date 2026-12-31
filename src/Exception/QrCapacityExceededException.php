@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Exception;
 
 /**
- * The complete payload cannot fit in the built-in renderer's QR format.
+ * Indicate that a complete message exceeds the local single-symbol byte budget.
  *
- * A valid enrollment link can be longer than a QR code permits. The caller can use the original setup
- * URI or offer manual entry without losing any fields.
+ * The final URI may grow when labels are escaped. Keep the original credential and
+ * offer a supported local delivery method that preserves every field. A truncated
+ * link could change the device settings or leave the setup unusable.
  */
 final class QrCapacityExceededException extends QrRenderingException
 {

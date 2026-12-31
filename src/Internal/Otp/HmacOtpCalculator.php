@@ -4,59 +4,79 @@ declare(strict_types=1);
 
 namespace IEXExchanger\Authenticator\Internal\Otp;
 
+use IEXExchanger\Authenticator\Exception\CodeGenerationException;
 use IEXExchanger\Authenticator\Exception\InvalidCounterException;
 use IEXExchanger\Authenticator\Profile\HmacAlgorithm;
 use IEXExchanger\Authenticator\Secret\SharedSecret;
 
 /**
- * Compute decimal responses from an authenticated message using RFC 4226 dynamic truncation.
+ * Bind a numeric OTP algorithm to the width and digest selected at enrollment.
  *
- * HOTP and TOTP authenticate a moving factor. OCRA and Scan supply protocol-specific messages. All
- * four paths share the same extraction and decimal padding rules.
+ * TOTP and HOTP differ in the source of their moving factor. Once a step
+ * or counter is known, both follow the same RFC 4226 calculation. OCRA and
+ * Scan supply their own messages and share only the final decimal encoding.
  *
  * @internal
  */
-final class HmacOtpCalculator
+final readonly class HmacOtpCalculator implements MovingFactorCode
 {
     /**
-     * Serialize the moving factor as eight bytes in network byte order before computing HMAC.
+     * Retain public settings only so one resource can serve independent credentials.
      *
-     * @param SharedSecret $secret Key for this credential.
-     * @param int $counter Absolute event counter or time step, including zero.
-     * @param HmacAlgorithm $algorithm Digest selected by the issuing profile.
-     * @param int $digits Validated decimal width from the profile.
+     * The parent resource validates the profile before creating this encoder.
+     * Neither a clock nor a previous match affects the selected digest or width.
      *
-     * @return string Decimal code with leading zeros restored.
-     *
-     * @throws InvalidCounterException If a negative value would be encoded as an unsigned counter.
+     * @param HmacAlgorithm $algorithm Digest agreed with the device.
+     * @param int $width Validated decimal width of the numeric profile.
      */
-    public static function forCounter(
-        #[\SensitiveParameter] SharedSecret $secret,
-        int $counter,
-        HmacAlgorithm $algorithm,
-        int $digits,
-    ): string {
-        if ($counter < 0) {
-            throw new InvalidCounterException('The counter must be non-negative.');
-        }
-
-        $movingFactor = pack('J', $counter);
-
-        return self::forMessage($secret, $movingFactor, $algorithm, $digits);
+    public function __construct(private HmacAlgorithm $algorithm, public int $width)
+    {
     }
 
     /**
-     * Select a four-byte slice using the low nibble of the final digest byte.
+     * Encode the counter as eight big-endian bytes, including its leading zero bytes.
      *
-     * The high bit of the selected integer is cleared before reducing it to the requested decimal
-     * width. All supported digests contain enough bytes for the largest offset.
+     * PHP's J format accepts signed input and would wrap a negative position.
+     * Reject it before encoding while allowing a standalone calculation at PHP_INT_MAX.
      *
-     * @param SharedSecret $secret Original key shared with the device.
-     * @param string $message Complete binary input in the selected protocol's byte order.
-     * @param HmacAlgorithm $algorithm Digest mandated by the protocol.
-     * @param int $digits Validated output width of six, seven or eight digits.
+     * @param SharedSecret $secret Original binary HOTP or TOTP key.
+     * @param int $position Time step or event number supplied by the resource.
      *
-     * @return string Fixed-width decimal representation of the truncated value.
+     * @return string Decimal OTP at this position, padded to the configured width.
+     *
+     * @throws InvalidCounterException If the position precedes zero.
+     * @throws CodeGenerationException If the digest cannot be truncated.
+     */
+    public function calculate(#[\SensitiveParameter] SharedSecret $secret, int $position): string
+    {
+        if ($position < 0) {
+            throw new InvalidCounterException('The counter must be non-negative.');
+        }
+
+        return self::forMessage(
+            secret: $secret,
+            message: pack('J', $position),
+            algorithm: $this->algorithm,
+            digits: $this->width,
+        );
+    }
+
+    /**
+     * Apply RFC 4226 dynamic truncation to a protocol's complete binary message.
+     *
+     * The low nibble of the last digest byte selects a four-byte word. All
+     * supported digests accommodate the highest possible offset. Reading the
+     * word in network order and clearing its sign bit yields a 31-bit integer
+     * that has the same decimal representation on every supported machine.
+     *
+     * @param SharedSecret $secret Profile-checked key shared with the device.
+     * @param string $message Protocol bytes in their original order, without text conversion.
+     * @param HmacAlgorithm $algorithm HMAC digest mandated by the protocol.
+     * @param int $digits Validated decimal width, including any leading zeros.
+     *
+     * @return string Exactly the requested number of decimal characters.
+     *
+     * @throws CodeGenerationException If the binary word cannot be decoded.
      */
     public static function forMessage(
         #[\SensitiveParameter] SharedSecret $secret,
@@ -64,36 +84,17 @@ final class HmacOtpCalculator
         HmacAlgorithm $algorithm,
         int $digits,
     ): string {
-        $digest = hash_hmac($algorithm->value, $message, $secret->revealBytes(), true);
-        $truncatedValue = self::dynamicTruncation($digest);
-        $modulus = 10 ** $digits;
-        $decimalCode = $truncatedValue % $modulus;
-
-        return str_pad((string) $decimalCode, $digits, '0', STR_PAD_LEFT);
-    }
-
-    /**
-     * Extract the 31-bit unsigned value specified by RFC 4226, section 5.3.
-     *
-     * The last four bits select the starting byte. The remaining bytes are combined
-     * most significant first, with the sign bit removed only from the first byte.
-     *
-     * @param string $digest A complete binary SHA-1, SHA-256 or SHA-512 HMAC.
-     *
-     * @return int The non-negative value before reducing it to the requested decimal width.
-     */
-    private static function dynamicTruncation(#[\SensitiveParameter] string $digest): int
-    {
+        $digest = hash_hmac($algorithm->value, $message, $secret->revealBytes(), binary: true);
         $offset = ord($digest[-1]) & 0x0f;
+        $word = unpack('Nvalue', $digest, $offset);
 
-        $firstByte = ord($digest[$offset]) & 0x7f;
-        $secondByte = ord($digest[$offset + 1]);
-        $thirdByte = ord($digest[$offset + 2]);
-        $fourthByte = ord($digest[$offset + 3]);
+        if ($word === false || !is_int($word['value'])) {
+            throw new CodeGenerationException('Cannot decode the OTP digest.');
+        }
 
-        return ($firstByte << 24)
-            | ($secondByte << 16)
-            | ($thirdByte << 8)
-            | $fourthByte;
+        $unsigned = $word['value'] & 0x7fff_ffff;
+        $decimal = $unsigned % (10 ** $digits);
+
+        return str_pad((string) $decimal, $digits, '0', STR_PAD_LEFT);
     }
 }

@@ -8,22 +8,31 @@ use IEXExchanger\Authenticator\Internal\RedactsSensitiveData;
 use JsonSerializable;
 
 /**
- * Keep a time-based code and its validity interval in a single immutable snapshot.
+ * Describe a single device display interval using the caller's original time sample.
  *
- * A caller can display a countdown using the same time sample that selected the code. At the exact
- * expiration second a new calculation is required.
+ * Display the token from validFrom up to the second immediately before expiresAt.
+ * At expiresAt, calculate a fresh value. For a 30-second profile, a sample at
+ * second 59 belongs to step 1 and the next display starts at second 60.
+ *
+ * Verification has its own skew policy. These timestamps describe generation
+ * only and carry no information about previous acceptance by a service.
  */
 final readonly class TimedCode implements JsonSerializable
 {
     use RedactsSensitiveData;
 
     /**
-     * Capture the code and interval calculated from one trusted Unix timestamp.
+     * Keep the generated code and its half-open time interval together.
      *
-     * @param OneTimeCode $code A sensitive, fixed-width value ready for explicit disclosure.
-     * @param int $timeStep Absolute interval index counted from Unix epoch zero.
-     * @param int $validFrom First valid Unix second, inclusive.
-     * @param int $expiresAt First Unix second belonging to the next interval, exclusive.
+     * The resource obtains all three numeric fields from the same calculation.
+     * Code disclosure stays explicit even when a caller reads the timing fields.
+     *
+     * @internal Constructed by a time-based resource after checking the interval.
+     *
+     * @param OneTimeCode $code Display value protected from ordinary diagnostic output.
+     * @param int $timeStep Zero-based interval number measured from the Unix epoch.
+     * @param int $validFrom First Unix second belonging to the interval, inclusive.
+     * @param int $expiresAt First Unix second of the following interval, exclusive.
      */
     public function __construct(
         #[\SensitiveParameter] public OneTimeCode $code,

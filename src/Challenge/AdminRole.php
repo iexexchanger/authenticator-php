@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Challenge;
 
 /**
- * List the administrative roles a Scan device can display for approval.
+ * Identify the access level proposed in a Scan role change.
  *
- * The selected value is authenticated together with the grant or revoke action and the identifier of
- * the affected user.
+ * The device displays the selected role together with the affected account and
+ * direction of the change. Keep any application-specific permission mapping in
+ * the host and request only roles the device can present unambiguously.
  */
 enum AdminRole: string
 {

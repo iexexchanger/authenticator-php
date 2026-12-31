@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Tests\Unit;
 
 use IEXExchanger\Authenticator\Authenticator;
+use IEXExchanger\Authenticator\Configuration;
 use IEXExchanger\Authenticator\Exception\CounterExhaustedException;
 use IEXExchanger\Authenticator\Exception\InvalidEnrollmentException;
 use IEXExchanger\Authenticator\Exception\InvalidProfileException;
@@ -41,12 +42,14 @@ final class BoundaryTest extends TestCase
     public function testAllOutputWidthsSurviveRegistrationAndImport(int $width): void
     {
         $settings = new TotpProfile(algorithm: HmacAlgorithm::Sha256, digits: $width, periodSeconds: 30);
-        $modules = [
-            Authenticator::totp($settings),
-            Authenticator::hotp(digits: $width),
-            Authenticator::mixedCodes(length: $width),
-            Authenticator::letterCodes(length: $width),
-        ];
+        $configuration = new Configuration(
+            totp: $settings,
+            hotpDigits: $width,
+            mixedLength: $width,
+            letterLength: $width,
+        );
+        $sdk = new Authenticator($configuration);
+        $modules = [$sdk->totp, $sdk->hotp, $sdk->mixed, $sdk->letters];
 
         foreach ($modules as $module) {
             $registration = $module->enroll(issuer: 'Example', accountName: 'device');
@@ -65,7 +68,7 @@ final class BoundaryTest extends TestCase
      * Each case changes one setting while keeping the other within its supported range.
      *
      * @param int $digits Requested number of decimal digits.
-     * @param int $periodSeconds Duration supplied to the issuer's TOTP factory.
+     * @param int $periodSeconds Duration supplied by the issuing service.
      *
      * @return void
      */
@@ -75,10 +78,9 @@ final class BoundaryTest extends TestCase
     #[TestWith([7, 4_294_967_296], 'period exceeds the device limit')]
     public function testInvalidTotpSettings(int $digits, int $periodSeconds): void
     {
-        $factory = (new Authenticator())->totp();
-
         $this->expectException(InvalidProfileException::class);
-        $factory->custom(HmacAlgorithm::Sha256, $digits, $periodSeconds);
+
+        new TotpProfile(algorithm: HmacAlgorithm::Sha256, digits: $digits, periodSeconds: $periodSeconds);
     }
 
     /**
@@ -110,7 +112,7 @@ final class BoundaryTest extends TestCase
     public function testHotpWidthAboveMaximum(): void
     {
         $this->expectException(InvalidProfileException::class);
-        (new Authenticator())->hotp(digits: 9);
+        new Configuration(hotpDigits: 9);
     }
 
     /**
@@ -121,7 +123,7 @@ final class BoundaryTest extends TestCase
     public function testMixedCodeBelowMinimumLength(): void
     {
         $this->expectException(InvalidProfileException::class);
-        (new Authenticator())->mixedCodes(length: 5);
+        new Configuration(mixedLength: 5);
     }
 
     /**
@@ -132,7 +134,7 @@ final class BoundaryTest extends TestCase
     public function testLetterCodeAboveMaximumLength(): void
     {
         $this->expectException(InvalidProfileException::class);
-        (new Authenticator())->letterCodes(length: 9);
+        new Configuration(letterLength: 9);
     }
 
     /**
@@ -153,10 +155,10 @@ final class BoundaryTest extends TestCase
      */
     public function testNegativeLastAcceptedStep(): void
     {
-        $totp = (new Authenticator())->totp()->iex();
+        $totp = (new Authenticator())->totp;
 
         $this->expectException(InvalidTimeException::class);
-        self::assertNull($totp->matchCode($totp->generateSecret(), '00000000', 0, -1));
+        self::assertNull($totp->verify($totp->generateSecret(), '00000000', 0, -1));
     }
 
     /**
@@ -167,7 +169,7 @@ final class BoundaryTest extends TestCase
     public function testCannotEnrollExhaustedCounter(): void
     {
         $this->expectException(CounterExhaustedException::class);
-        (new Authenticator())->hotp()->createEnrollment('Example', 'demo', PHP_INT_MAX);
+        (new Authenticator())->hotp->enroll('Example', 'demo', PHP_INT_MAX);
     }
 
     /**
@@ -177,12 +179,12 @@ final class BoundaryTest extends TestCase
      */
     public function testTrustedImportChecksLengthIndependentlyFromProfile(): void
     {
-        $parser = (new Authenticator())->enrollmentUris();
+        $sdk = new Authenticator();
         $uri = 'otpauth://totp/example?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=SHA256&digits=8';
-        self::assertSame('example', $parser->parse($uri)->accountName);
+        self::assertSame('example', $sdk->enrollment->parse($uri)->accountName);
 
         $this->expectException(InvalidEnrollmentException::class);
-        $parser->parseIexTotp($uri);
+        $sdk->totp->import($uri);
     }
 
     /**
@@ -194,7 +196,7 @@ final class BoundaryTest extends TestCase
     {
         $sdk = new Authenticator();
         $this->expectException(InvalidSecretException::class);
-        $sdk->mixedCodes()->codeAt($sdk->ocra()->generateSecret(), 0);
+        $sdk->mixed->generate($sdk->ocra->generateSecret(), 0);
     }
 
     /**
@@ -205,17 +207,17 @@ final class BoundaryTest extends TestCase
     public function testBatchCountLimit(): void
     {
         $sdk = new Authenticator();
-        $totp = $sdk->totp()->iex();
+        $totp = $sdk->totp;
         $uris = [];
 
         for ($index = 0; $index < 64; ++$index) {
-            $uris[] = $totp->createEnrollment('Example', 'account-' . $index)->uri->reveal();
+            $uris[] = $totp->enroll('Example', 'account-' . $index)->uri->reveal();
         }
 
-        self::assertCount(64, $sdk->enrollmentUris()->parseBatch($uris));
-        $uris[] = $totp->createEnrollment('Example', 'extra')->uri->reveal();
+        self::assertCount(64, $sdk->enrollment->parseBatch($uris));
+        $uris[] = $totp->enroll('Example', 'extra')->uri->reveal();
         $this->expectException(InvalidEnrollmentException::class);
-        $sdk->enrollmentUris()->parseBatch($uris);
+        $sdk->enrollment->parseBatch($uris);
     }
 
     /**
@@ -228,7 +230,7 @@ final class BoundaryTest extends TestCase
      */
     public function testBatchByteLimit(): void
     {
-        $parser = Authenticator::enrollmentUris();
+        $parser = (new Authenticator())->enrollment;
         $links = [];
 
         for ($index = 0; $index < 64; ++$index) {
@@ -253,7 +255,7 @@ final class BoundaryTest extends TestCase
      */
     public function testRecoveryLimit(): void
     {
-        $generator = (new Authenticator())->recoveryCodes();
+        $generator = (new Authenticator())->recovery;
         self::assertCount(100, $generator->generate(100));
 
         $this->expectException(InvalidRecoveryCodeCountException::class);

@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Exception;
 
 /**
- * The renderer could not produce a complete PNG for the requested input.
+ * Report failure to produce one complete PNG for a registration or operation.
  *
- * The built-in backend discards third-party diagnostics that may include the secret-bearing URI. A
- * failed call never returns a partial image.
+ * The built-in renderer discards backend exceptions that may contain input bytes.
+ * Integrators should apply the same policy to custom renderers and avoid displaying
+ * or storing partial image output after an error.
  */
 class QrRenderingException extends AuthenticatorException
 {

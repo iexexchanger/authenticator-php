@@ -1,37 +1,22 @@
-# Changelog
+# Release notes
 
-## v1.0.0 — 2026-12-20
+## 2.0.0 · Release candidate
 
-- Added optional encrypted enrollment with PHP Sodium, a separate random unlock key and a five-minute issuance window. The server still owns one-time activation.
-- Accept Unicode search domains and emit their lowercase IDNA form.
+This is a breaking API change from PHP 1.x. Existing device keys and wire formats remain usable with their original settings. Changing the SDK alone does not require users to enroll again.
 
-- Added an optional trailing `searchDomain` argument to all six enrollment modules and their compatibility methods. Registration links and locally rendered QR images carry the `iex_domain` extension only when supplied. Import exposes the normalized hostname through `Enrollment::$searchDomain`. Existing calls retain their original wire format.
+### Application changes
 
-## v0.2.0 — 2026-12-12
+1. Construct `new Authenticator()` once per issuer configuration. Use `new Configuration(...)` to set issuance defaults or supply a trusted local renderer.
+2. Read the six named credential resources directly. For different saved policies in one worker, select a resource with `forProfile(profile)`. Static selectors and compatibility methods are unavailable.
+3. Issue with `enroll`, restore known devices with `import`, and check submissions with `verify`. Use `enrollment.parse` and `enrollment.parseBatch` only to inspect unclassified links. Both reject extra policy arguments.
+4. Retain the current position and challenge state outside the SDK. Keep submitted values as strings. For named calls, use `code` for timed and counter credentials and `response` for OCRA and Scan.
 
-### Public API
+### Implementation and distribution
 
-- Select a configured module through `Authenticator::totp()`, `hotp()`, `mixedCodes()`, `letterCodes()`, `ocra()` or `scan()`. TOTP defaults to the iEX profile. Pass the original settings for existing credentials.
-- Inspect the active settings with `profile()`. Call `enroll()` to issue a key, or `import()` to check an existing registration against the selected module. The initial HOTP counter defaults to zero.
-- Use `generate()` and `verify()` for timed and counter-based codes. Both challenge modules expose `verify()`. The application still owns one-time acceptance.
-- Select a local QR renderer with `Authenticator::qr()`. Existing calls and named arguments remain available. See the [migration guide](docs/migration.md) for changes visible through reflection.
+- Check the complete Sodium delivery path before issuing an encryption key. An incomplete provider raises `CodeGenerationException` and leaves ordinary verification available.
+- Write ZIP timestamps in UTC so rebuilding under a different local time zone preserves the archive checksum.
+- Separated protocol settings, URI interpretation, bounded candidate searches, matching decisions and optional image rendering.
+- Replaced the TOTP factory inheritance chain with a concrete resource and one shared verifier for timed protocols. The counter and timed verifier interfaces now expose only `verify`.
+- Added isolated consumer checks for installed release contents, executable README programs and optional provider behavior. Production archives exclude development settings, tooling, source tests, local overrides and dependency locks.
 
-### Validation and performance
-
-- Apply the same key length and code width rules to issuance, import and calculation.
-- Check individual URI and batch limits before processing a list. Avoid redundant Unicode normalization for identical issuer labels.
-- Skip creating a time window object for current-step verification and mark the timed code constructor argument as sensitive in PHP traces.
-
-### Distribution
-
-- Build and verify the [production ZIP](README.md#production-archive) as part of `composer check`.
-- Include ten [executable examples](examples/README.md), a [Russian quickstart](docs/quickstart.ru.md) and the test suite in the repository.
-
-## v0.1.0 — 2026-12-12
-
-- Added the PHP 8.5 SDK with one `Authenticator` entry point and no framework or persistence dependency.
-- Added [device enrollment](README.md#enroll-a-device) with a setup URI, a manual Base32 key and optional local PNG rendering.
-- Added [time-based verification](README.md#verify-a-time-based-code) for iEX, compatible and custom TOTP profiles, mixed codes and letter codes. Each match reports the time step and its signed offset from the current step.
-- Added [HOTP verification](README.md#verify-a-counter-based-code) with bounded forward search and separate matched and next counters.
-- Added [OCRA and iEX Scan](README.md#ocra-and-iex-scan) for question responses and five types of operation confirmation.
-- Added [key import, setup link parsing and recovery codes](README.md#operations-by-public-method), including strict iEX TOTP import and all-or-nothing batch parsing.
+The [quickstart](README.md) and [acceptance rules](SECURITY.md) cover the current caller contract.

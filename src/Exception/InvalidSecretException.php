@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Exception;
 
 /**
- * A key cannot be decoded or used with the selected credential format.
+ * Indicate that key material is incompatible with its representation or profile.
  *
- * The general import policy checks byte length and canonical encoding. A protocol can impose an
- * additional exact length when the key is used.
+ * Manual keys must decode canonically before the SDK measures the binary length.
+ * An imported key can satisfy general bounds while failing a particular profile's
+ * exact byte requirement. Verify the issuer's original settings and encoding.
  */
 final class InvalidSecretException extends AuthenticatorException
 {

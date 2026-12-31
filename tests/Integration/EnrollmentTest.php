@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Tests\Integration;
 
 use IEXExchanger\Authenticator\Authenticator;
+use IEXExchanger\Authenticator\Configuration;
 use IEXExchanger\Authenticator\Exception\InvalidEnrollmentException;
 use IEXExchanger\Authenticator\Profile\HmacAlgorithm;
 use IEXExchanger\Authenticator\Profile\TotpProfile;
@@ -28,31 +29,103 @@ final class EnrollmentTest extends TestCase
      */
     public function testEncryptedEnrollmentKeepsTheUnlockKeySeparate(): void
     {
-        $registration = Authenticator::totp()->enroll('Demo', 'alice', searchDomain: 'Пример.РФ');
-        self::assertSame('xn--e1afmkfd.xn--p1ai', $registration->searchDomain);
-        $packet = Authenticator::encryptedEnrollment($registration, unixSeconds: 1000);
-        $second = Authenticator::encryptedEnrollment($registration, unixSeconds: 1000);
-        self::assertSame(1300, $packet->expiresAt);
-        self::assertNotSame($packet->unlockKey(), $second->unlockKey());
+        $authenticator = new Authenticator();
+        $registration = $authenticator->totp->enroll('Demo', 'alice', searchDomain: 'BÜCHER.TEST');
+
+        $packet = $authenticator->enrollment->encrypt($registration, unixSeconds: 1000);
+        $second = $authenticator->enrollment->encrypt($registration, unixSeconds: 1000);
         $qr = $packet->qr->reveal();
-        self::assertStringStartsWith('IEXSETUP1:1000:', $qr);
-        self::assertStringNotContainsString($packet->unlockKey(), $qr);
-        self::assertStringNotContainsString($registration->secret->revealBase32(), $qr);
-        self::assertStringNotContainsString($packet->unlockKey(), print_r($packet, true));
-        self::assertStringNotContainsString($packet->unlockKey(), var_export($packet, true));
+        $header = 'IEXSETUP1:1000:';
+
+        self::assertSame('xn--bcher-kva.test', $registration->searchDomain);
+        self::assertSame(1300, $packet->expiresAt);
+        self::assertFalse(hash_equals($packet->unlockKey(), $second->unlockKey()));
+        self::assertTrue(str_starts_with($qr, $header));
+        self::assertFalse(str_contains($qr, $packet->unlockKey()));
+        self::assertFalse(str_contains($qr, $registration->secret->revealBase32()));
+        self::assertFalse(str_contains(print_r($packet, true), $packet->unlockKey()));
+        self::assertFalse(str_contains(var_export($packet, true), $packet->unlockKey()));
         self::assertSame('"[REDACTED]"', json_encode($packet));
+
         $key = sodium_base642bin($packet->unlockKey(), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING);
-        $data = sodium_base642bin(substr($qr, 15), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING);
+        $data = sodium_base642bin(substr($qr, strlen($header)), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING);
+        $nonceBytes = SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES;
         $uri = sodium_crypto_aead_xchacha20poly1305_ietf_decrypt(
-            substr($data, 24),
-            'IEXSETUP1:1000:',
-            substr($data, 0, 24),
+            substr($data, $nonceBytes),
+            $header,
+            substr($data, 0, $nonceBytes),
             $key,
         );
-        self::assertSame($registration->uri->reveal(), $uri);
-        self::assertStringStartsWith("\x89PNG", Authenticator::qr()->renderPng($packet->qr));
+
+        self::assertIsString($uri);
+        self::assertTrue(hash_equals($registration->uri->reveal(), $uri));
+        self::assertTrue(str_starts_with($authenticator->qr->renderPng($packet->qr), "\x89PNG"));
+
         $this->expectException(InvalidEnrollmentException::class);
-        Authenticator::encryptedEnrollment($registration, PHP_INT_MAX);
+        $authenticator->enrollment->encrypt($registration, PHP_INT_MAX);
+    }
+
+    /**
+     * Check the time range before requesting any encryption material.
+     *
+     * An exclusive deadline can equal the maximum signed integer, while a
+     * zero issue time cannot produce a valid mobile setup header.
+     *
+     * @return void
+     */
+    public function testEnvelopeTimeMustFitTheCompleteLifetime(): void
+    {
+        $sdk = new Authenticator();
+        $pending = $sdk->totp->enroll('Example', 'time-boundary');
+        $envelope = $sdk->enrollment->encrypt($pending, PHP_INT_MAX - 300);
+
+        self::assertSame(PHP_INT_MAX, $envelope->expiresAt);
+
+        $this->expectException(InvalidEnrollmentException::class);
+        $sdk->enrollment->encrypt($pending, 0);
+    }
+
+    /**
+     * A valid setup URI may be larger than a mobile QR after sealing.
+     *
+     * Combining the maximum key and account label forces expansion beyond
+     * the renderer budget even though the input fits the import budget.
+     *
+     * @return void
+     */
+    public function testEncryptionRespectsTheFinalQrBudget(): void
+    {
+        $sdk = new Authenticator();
+        $key = $sdk->secrets->fromBytes(str_repeat("\x42", 1024));
+        $uri = 'otpauth://totp/' . str_repeat('x', 192) . '?secret=' . $key->revealBase32();
+        $pending = $sdk->enrollment->parse($uri);
+
+        $this->expectException(InvalidEnrollmentException::class);
+        $sdk->enrollment->encrypt($pending, 1000);
+    }
+
+    /**
+     * Import an existing counter as an exact integer independent of the configured width.
+     *
+     * The stored counter is part of the registration, so a nonzero value must
+     * survive both normalized encoding and a second profile-specific import.
+     *
+     * @return void
+     */
+    public function testCanonicalCounterAndProfileRemainIndependent(): void
+    {
+        $sdk = new Authenticator(new Configuration(hotpDigits: 7));
+        $prefix = 'otpauth://hotp/alice?secret=' . self::KEY;
+        $input = $prefix . '&counter=0009223372036854775806&digits=%37';
+        $registration = $sdk->hotp->import($input);
+        $canonical = $registration->uri->reveal();
+
+        self::assertSame(PHP_INT_MAX - 1, $registration->initialCounter);
+        self::assertSame($prefix . '&algorithm=SHA1&digits=7&counter=9223372036854775806', $canonical);
+        self::assertSame($registration->profile, $sdk->hotp->import($canonical)->profile);
+
+        $this->expectException(InvalidEnrollmentException::class);
+        (new Authenticator())->hotp->import($canonical);
     }
 
     /**
@@ -62,34 +135,35 @@ final class EnrollmentTest extends TestCase
      */
     public function testSearchDomainIsOnlyAnOptionalEnrollmentHint(): void
     {
-        $parser = Authenticator::enrollmentUris();
-        $totp = Authenticator::totp();
+        $authenticator = new Authenticator();
+        $parser = $authenticator->enrollment;
+        $totp = $authenticator->totp;
         $plain = $totp->enroll('Example', 'demo');
         self::assertNull($plain->searchDomain);
         self::assertStringNotContainsString('iex_domain', $plain->uri->reveal());
 
         $registrations = [
             $totp->enroll('Example', 'demo', searchDomain: 'Login.Example.TEST'),
-            Authenticator::hotp()->enroll('Example', 'demo', 19, searchDomain: 'login.example.test'),
-            Authenticator::mixedCodes()->enroll('Example', 'demo', searchDomain: 'login.example.test'),
-            Authenticator::letterCodes()->enroll('Example', 'demo', searchDomain: 'login.example.test'),
-            Authenticator::ocra()->createEnrollment('Example', 'demo', searchDomain: 'login.example.test'),
-            Authenticator::scan()->enroll('demo', searchDomain: 'login.example.test'),
+            $authenticator->hotp->enroll('Example', 'demo', 19, searchDomain: 'login.example.test'),
+            $authenticator->mixed->enroll('Example', 'demo', searchDomain: 'login.example.test'),
+            $authenticator->letters->enroll('Example', 'demo', searchDomain: 'login.example.test'),
+            $authenticator->ocra->enroll('Example', 'demo', searchDomain: 'login.example.test'),
+            $authenticator->scan->enroll('demo', searchDomain: 'login.example.test'),
         ];
 
         foreach ($registrations as $registration) {
             $uri = $registration->uri->reveal();
-            self::assertStringEndsWith('&iex_domain=login.example.test', $uri);
+            self::assertTrue(str_ends_with($uri, '&iex_domain=login.example.test'));
             $restored = $parser->parse($uri);
             self::assertSame('login.example.test', $restored->searchDomain);
             self::assertSame($registration->initialCounter, $restored->initialCounter);
             self::assertSame($registration->serviceId, $restored->serviceId);
-            self::assertSame($uri, $restored->uri->reveal());
+            self::assertTrue(hash_equals($uri, $restored->uri->reveal()));
             self::assertStringNotContainsString('login.example.test', print_r($restored, true));
         }
 
         $base = 'otpauth://hotp/demo?secret=' . self::KEY . '&counter=0';
-        $hotp = Authenticator::hotp();
+        $hotp = $authenticator->hotp;
         $record = $hotp->import($base . '&iex_domain=Login%2EExample.test');
         self::assertSame('login.example.test', $record->searchDomain);
         self::assertSame('755224', $hotp->generate($record->secret, 0)->reveal());
@@ -105,14 +179,30 @@ final class EnrollmentTest extends TestCase
      */
     public function testInvalidSearchDomainsAreRejectedBeforeStorage(): void
     {
+        $authenticator = new Authenticator();
         $base = 'otpauth://totp/demo?secret=' . self::KEY;
-        $parser = Authenticator::enrollmentUris();
+        $parser = $authenticator->enrollment;
 
-        foreach (['', 'https://a.test', 'a.test/x', 'a.test:443', '127.0.0.1', 'a..test', 'u@a.test',
-            'a.test.', '-a.test', 'a-.test', 'a.test?token', 'a.123', 'a%2Etest', str_repeat('x', 64) . '.test',
-        ] as $invalid) {
+        $invalidDomains = [
+            '',
+            'https://a.test',
+            'a.test/x',
+            'a.test:443',
+            '127.0.0.1',
+            'a..test',
+            'u@a.test',
+            'a.test.',
+            '-a.test',
+            'a-.test',
+            'a.test?token',
+            'a.123',
+            'a%2Etest',
+            str_repeat('x', 64) . '.test',
+        ];
+
+        foreach ($invalidDomains as $invalid) {
             try {
-                Authenticator::totp()->enroll('Demo', 'user', searchDomain: $invalid);
+                $authenticator->totp->enroll('Demo', 'user', searchDomain: $invalid);
                 self::fail('Invalid site accepted during issuance.');
             } catch (InvalidEnrollmentException $error) {
                 self::assertStringNotContainsString(self::KEY, $error->getMessage());
@@ -140,8 +230,10 @@ final class EnrollmentTest extends TestCase
      */
     public function testEquivalentIssuerSpellingsSurviveImportButCannotDuplicateABatchEntry(): void
     {
-        $parser = Authenticator::enrollmentUris();
-        $module = Authenticator::totp(TotpProfile::compatible());
+        $authenticator = new Authenticator();
+        $parser = $authenticator->enrollment;
+        $compatible = new Authenticator(new Configuration(totp: TotpProfile::compatible()));
+        $module = $compatible->totp;
         $base = 'otpauth://totp/Cafe%CC%81:demo?secret=' . self::KEY;
         $original = $base . '&issuer=Caf%C3%A9';
         $imported = $module->import($original);
@@ -166,7 +258,8 @@ final class EnrollmentTest extends TestCase
      */
     public function testExactUriLengthIsAcceptedAndTheNextByteIsRejected(): void
     {
-        $module = Authenticator::totp(TotpProfile::compatible());
+        $compatible = new Authenticator(new Configuration(totp: TotpProfile::compatible()));
+        $module = $compatible->totp;
         $start = 'otpauth://totp/Example:demo?secret=' . self::KEY . '&issuer=Example';
         $remaining = 8192 - strlen($start);
         $padding = str_repeat('%20', intdiv($remaining, 3)) . str_repeat(' ', $remaining % 3);
@@ -188,12 +281,33 @@ final class EnrollmentTest extends TestCase
     public function testTextWidthUsesTheLiteralWireFormat(): void
     {
         $link = 'iexauth://letters-v1/demo?secret=' . str_repeat('A', 52) . '&digits=';
-        $module = Authenticator::letterCodes(length: 6);
+        $authenticator = new Authenticator(new Configuration(letterLength: 6));
+        $module = $authenticator->letters;
 
         self::assertSame($module->profile(), $module->import($link . '6')->profile);
 
         $this->expectException(InvalidEnrollmentException::class);
         $module->import($link . '%36');
+    }
+
+    /**
+     * Keep equally sized iEX text profiles distinct when restoring a link.
+     *
+     * Both profiles share the same width and binary key policy. The protocol
+     * authority must therefore be checked in addition to the query options.
+     *
+     * @return void
+     */
+    public function testMatchingTextWidthCannotSubstituteForProtocolIdentity(): void
+    {
+        $sdk = new Authenticator();
+        $registration = $sdk->mixed->enroll('Example', 'demo');
+        $uri = $registration->uri->reveal();
+
+        self::assertSame($registration->profile, $sdk->mixed->import($uri)->profile);
+
+        $this->expectException(InvalidEnrollmentException::class);
+        $sdk->letters->import($uri);
     }
 
     /**
@@ -207,20 +321,25 @@ final class EnrollmentTest extends TestCase
     public function testEveryProfileRoundTrips(): void
     {
         $authenticator = new Authenticator();
+        $compatible = new Authenticator(new Configuration(totp: TotpProfile::compatible()));
+        $custom = new Authenticator(new Configuration(
+            totp: new TotpProfile(HmacAlgorithm::Sha512, 7, 45),
+            hotpDigits: 7,
+            mixedLength: 6,
+            letterLength: 7,
+        ));
+
         $registrations = [
-            'iEX TOTP' => [$authenticator->totp()->iex()->createEnrollment('Example', 'demo'), 32],
-            'compatible TOTP' => [$authenticator->totp()->compatible()->createEnrollment('Example', 'demo'), 20],
-            'custom TOTP' => [
-                $authenticator->totp()->custom(HmacAlgorithm::Sha512, 7, 45)->createEnrollment('Example', 'demo'),
-                64,
-            ],
-            'HOTP' => [$authenticator->hotp(7)->createEnrollment('Example', 'demo', 12), 20],
-            'mixed' => [$authenticator->mixedCodes(6)->createEnrollment('Example', 'demo'), 32],
-            'letters' => [$authenticator->letterCodes(7)->createEnrollment('Example', 'demo'), 32],
-            'OCRA' => [$authenticator->ocra()->createEnrollment('Example', 'demo'), 20],
-            'Scan' => [$authenticator->scan()->createEnrollment('service.example'), 32],
+            'iEX TOTP' => [$authenticator->totp->enroll('Example', 'demo'), 32],
+            'compatible TOTP' => [$compatible->totp->enroll('Example', 'demo'), 20],
+            'custom TOTP' => [$custom->totp->enroll('Example', 'demo'), 64],
+            'HOTP' => [$custom->hotp->enroll('Example', 'demo', 12), 20],
+            'mixed' => [$custom->mixed->enroll('Example', 'demo'), 32],
+            'letters' => [$custom->letters->enroll('Example', 'demo'), 32],
+            'OCRA' => [$authenticator->ocra->enroll('Example', 'demo'), 20],
+            'Scan' => [$authenticator->scan->enroll('service.example'), 32],
         ];
-        $parser = $authenticator->enrollmentUris();
+        $parser = $authenticator->enrollment;
 
         foreach ($registrations as $name => [$original, $expectedKeyLength]) {
             $uri = $original->uri->reveal();
@@ -247,12 +366,12 @@ final class EnrollmentTest extends TestCase
     public function testStrictImportSelectsTheIexKeyPolicy(): void
     {
         $authenticator = new Authenticator();
-        $enrollment = $authenticator->totp()->iex()->createEnrollment('Example', 'demo');
+        $enrollment = $authenticator->totp->enroll('Example', 'demo');
         $uri = $enrollment->uri->reveal();
-        $parser = $authenticator->enrollmentUris();
+        $parser = $authenticator->enrollment;
 
         $ordinary = $parser->parse($uri);
-        $strict = $parser->parseIexTotp($uri);
+        $strict = $authenticator->totp->import($uri);
 
         self::assertInstanceOf(TotpProfile::class, $ordinary->profile);
         self::assertTrue($ordinary->profile->matchesIexParameters());
@@ -269,10 +388,11 @@ final class EnrollmentTest extends TestCase
     public function testStrictImportRejectsCompatibleTotp(): void
     {
         $authenticator = new Authenticator();
-        $enrollment = $authenticator->totp()->compatible()->createEnrollment('Example', 'demo');
+        $compatible = new Authenticator(new Configuration(totp: TotpProfile::compatible()));
+        $enrollment = $compatible->totp->enroll('Example', 'demo');
 
         $this->expectException(InvalidEnrollmentException::class);
-        $authenticator->enrollmentUris()->parseIexTotp($enrollment->uri->reveal());
+        $authenticator->totp->import($enrollment->uri->reveal());
     }
 
     /**
@@ -284,15 +404,15 @@ final class EnrollmentTest extends TestCase
      */
     public function testLabelNormalizationAndEscaping(): void
     {
-        $authenticator = new Authenticator();
-        $totp = $authenticator->totp()->compatible();
-        $first = $totp->createEnrollment(" Cafe\u{0301} ", 'a+b/@test %20');
-        $second = $totp->createEnrollment('Café', 'a+b/@test %20');
+        $authenticator = new Authenticator(new Configuration(totp: TotpProfile::compatible()));
+        $totp = $authenticator->totp;
+        $first = $totp->enroll(" Cafe\u{0301} ", 'a+b/@test %20');
+        $second = $totp->enroll('Café', 'a+b/@test %20');
         self::assertFalse(hash_equals($first->secret->revealBytes(), $second->secret->revealBytes()));
         self::assertTrue(str_contains($first->uri->reveal(), 'Caf%C3%A9:a%2Bb%2F%40test%20%2520?'));
         $raw = 'otpauth://totp/Cafe%CC%81%3Aa+b%2F%40test%20%2520?secret=' . self::KEY . '&issuer=Caf%C3%A9';
 
-        $parsed = $authenticator->enrollmentUris()->parse($raw);
+        $parsed = $authenticator->enrollment->parse($raw);
         self::assertSame('Café', $parsed->issuer);
         self::assertSame('a+b/@test %20', $parsed->accountName);
         self::assertTrue(str_contains($parsed->uri->reveal(), 'algorithm=SHA1&digits=6&period=30'));
@@ -339,7 +459,8 @@ final class EnrollmentTest extends TestCase
             'x%EF%B8%8F',
             'a%',
             str_repeat('x', 193),
-            // U+0344 expands to two combining marks under NFC. The normalized size exceeds 192 bytes.
+            // Each U+0344 expands to two combining marks under NFC. The original
+            // string fits exactly, while the normalized form exceeds 192 bytes.
             str_repeat("\u{0344}", 96),
         ];
 
@@ -375,7 +496,7 @@ final class EnrollmentTest extends TestCase
     public function testRejectsMalformedUri(string $uri): void
     {
         $this->expectException(InvalidEnrollmentException::class);
-        (new Authenticator())->enrollmentUris()->parse($uri);
+        (new Authenticator())->enrollment->parse($uri);
     }
 
     /**
@@ -386,10 +507,10 @@ final class EnrollmentTest extends TestCase
     public function testStrictImportRejectsOtherProtocols(): void
     {
         $authenticator = new Authenticator();
-        $registration = $authenticator->hotp()->createEnrollment('Example', 'account', 0);
+        $registration = $authenticator->hotp->enroll('Example', 'account', 0);
 
         $this->expectException(InvalidEnrollmentException::class);
-        $authenticator->enrollmentUris()->parseIexTotp($registration->uri->reveal());
+        $authenticator->totp->import($registration->uri->reveal());
     }
 
     /**
@@ -399,7 +520,7 @@ final class EnrollmentTest extends TestCase
      */
     public function testBatchUsesNormalizedLabels(): void
     {
-        $parser = (new Authenticator())->enrollmentUris();
+        $parser = (new Authenticator())->enrollment;
         $first = 'otpauth://totp/Caf%C3%A9?secret=' . self::KEY;
         $other = 'otpauth://hotp/demo?counter=0&secret=' . self::KEY;
         self::assertCount(2, $parser->parseBatch([$first, $other]));

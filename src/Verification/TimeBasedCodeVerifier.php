@@ -11,10 +11,14 @@ use IEXExchanger\Authenticator\Exception\TimeOverflowException;
 use IEXExchanger\Authenticator\Secret\SharedSecret;
 
 /**
- * Expose only the comparison needed by a sign-in or enrollment confirmation flow.
+ * Limit a sign-in or setup handler to verification of one time-based credential family.
  *
- * The selected implementation determines the credential format. Callers can use this contract for
- * TOTP, mixed-v1 and letters-v1 without handling their calculation details.
+ * Pass the configured TOTP, mixed-v1 or letters-v1 resource selected from the
+ * trusted device record. The handler can use one decision path across all
+ * three protocols without issuing keys or generating display values.
+ *
+ * The caller supplies trusted time and acceptance history for each check.
+ * A positive result still requires an atomic update in the application.
  */
 interface TimeBasedCodeVerifier
 {
@@ -22,13 +26,14 @@ interface TimeBasedCodeVerifier
      * Compare a code against every complete interval in the allowed window.
      *
      * A match at a previously accepted step invalidates the entire submission, even if a fresh step
-     * produces the same string. Otherwise the highest matching step wins. Two parallel checks with
-     * identical inputs can both succeed.
+     * produces the same string. Otherwise the highest matching step wins. Concurrent checks can
+     * both succeed, so commit a match only if the credential version and lastAcceptedStep still
+     * agree with the record used for this verification.
      *
      * @param SharedSecret $secret Key for the specific credential under review.
-     * @param string $submittedCode Exact user input, including leading zeros and original letter case.
+     * @param string $code Exact user input, including leading zeros and original letter case.
      * @param int $unixSeconds Trusted Unix second sampled by the application.
-     * @param int|null $lastAcceptedStep Highest accepted step for this credential, or null when unavailable.
+     * @param int|null $lastAcceptedStep Highest accepted step, including zero, or null before the first acceptance.
      * @param TimeStepWindow|null $window Allowed clock skew. Null restricts the check to the current step.
      *
      * @return TimeStepMatch|null Matching step and offset, or null for an invalid, unmatched or repeated code.
@@ -36,12 +41,12 @@ interface TimeBasedCodeVerifier
      * @throws InvalidTimeException If the current time or the previous step is negative.
      * @throws TimeOverflowException If the end of the current interval is unrepresentable.
      * @throws InvalidSecretException If the key length conflicts with the selected profile.
-     * @throws CodeGenerationException If the text code candidate limit is reached.
+     * @throws CodeGenerationException If any candidate in the allowed window cannot be calculated.
      */
     #[\NoDiscard]
-    public function matchCode(
+    public function verify(
         #[\SensitiveParameter] SharedSecret $secret,
-        #[\SensitiveParameter] string $submittedCode,
+        #[\SensitiveParameter] string $code,
         int $unixSeconds,
         ?int $lastAcceptedStep = null,
         ?TimeStepWindow $window = null,

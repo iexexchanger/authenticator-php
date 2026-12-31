@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Challenge;
 
 /**
- * Represent the requested state change of a security feature.
+ * Select the requested final state of an account protection feature.
  *
- * Explicit wire values preserve the direction of the operation even if the service changes its current
- * state while confirmation is pending.
+ * A Scan review shows an explicit enable or disable instruction. Apply that same
+ * instruction after acceptance and check any state prerequisites in the host's
+ * transaction before changing the account.
  */
 enum SecurityAction: string
 {

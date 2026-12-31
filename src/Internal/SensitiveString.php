@@ -8,11 +8,11 @@ use JsonSerializable;
 use SensitiveParameterValue;
 
 /**
- * Keep secret text and binary values out of common diagnostic and serialization paths.
+ * Store one opaque byte sequence for a domain-specific disclosure method.
  *
- * PHP's opaque parameter container also protects the underlying string from var_export().
- * Each domain type controls how its value can be disclosed. The SDK cannot erase copies
- * of a string that callers already obtained.
+ * PHP's parameter wrapper keeps the underlying string out of ordinary property
+ * exports. Diagnostic redaction also covers any additional public metadata
+ * attached to the result. Callers control the lifetime of disclosed copies.
  *
  * @internal
  */
@@ -20,27 +20,38 @@ abstract readonly class SensitiveString implements JsonSerializable
 {
     use RedactsSensitiveData;
 
-    private SensitiveParameterValue $contents;
+    private SensitiveParameterValue $protectedValue;
 
     /**
-     * Preserve every byte, including leading zeros in codes and NUL bytes in binary keys.
+     * Preserve binary keys and textual credentials without format inference.
      *
-     * @param string $contents The exact value produced or validated by the concrete type.
+     * A concrete type performs its own validation first. No trimming, encoding
+     * or numeric conversion can remove a leading zero or embedded NUL here.
+     *
+     * @param string $contents Exact credential, response or transport payload.
      */
     protected function __construct(#[\SensitiveParameter] string $contents)
     {
-        $this->contents = new SensitiveParameterValue($contents);
+        $this->protectedValue = new SensitiveParameterValue($contents);
     }
 
     /**
-     * Read the protected bytes for an explicit disclosure method in a concrete type.
+     * Release the original bytes to a concrete disclosure operation.
      *
-     * @return string The unmodified input. The constructor only accepts strings.
+     * Distinct public methods make a raw key, a setup link and a challenge
+     * difficult to confuse even though PHP represents all three as strings.
+     *
+     * @return string Unmodified bytes supplied to the protected constructor.
      */
     final protected function contents(): string
     {
-        /** @var string $contents */
-        $contents = $this->contents->getValue();
+        /**
+         * PHP's opaque container accepts mixed values. Only the typed constructor
+         * initializes this readonly field, so its payload is always a string.
+         *
+         * @var string $contents
+         */
+        $contents = $this->protectedValue->getValue();
 
         return $contents;
     }

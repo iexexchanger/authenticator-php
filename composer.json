@@ -17,6 +17,8 @@
         "ext-gd": "*",
         "ext-iconv": "*",
         "ext-phar": "*",
+        "ext-sodium": "*",
+        "ext-zip": "*",
         "laravel/pint": "^1.29",
         "phpstan/phpstan": "^2.1",
         "phpunit/phpunit": "^13.0"
@@ -47,15 +49,18 @@
             "!/ARCHITECTURE.md",
             "!/CHANGELOG.md",
             "!/SECURITY.md",
-            "!/docs/migration.md",
-            "!/docs/quickstart.ru.md",
             "!/src/*.php",
-            "!/src/**/*.php"
+            "!/src/**/*.php",
+            "/src/*.*.php",
+            "/src/**/*.*.php",
+            "/src/*.*/*",
+            "/src/**/*.*/*"
         ]
     },
     "scripts": {
         "test": "@php vendor/bin/phpunit --fail-on-empty-test-suite",
         "test:core": "@php tests/Consumer/without-qr.php",
+        "test:guide": "@php tests/Consumer/verify-readme.php",
         "analyse": "@php vendor/bin/phpstan analyse --no-progress",
         "lint": "@php vendor/bin/pint --test src tests examples",
         "examples": [
@@ -71,21 +76,20 @@
             "@php examples/verify-text-codes.php",
             "@php examples/verify-totp.php"
         ],
-        "package": [
-            "@composer archive --format=zip --dir=dist --file=authenticator-php",
-            "@php tests/Consumer/check-archive.php"
-        ],
+        "package": "@php tests/Consumer/check-archive.php",
         "check": [
             "@composer validate",
             "@test",
             "@analyse",
             "@lint",
             "@examples",
+            "@test:guide",
             "@package"
         ]
     },
     "config": {
         "allow-plugins": false,
+        "lock": false,
         "sort-packages": true
     }
 }

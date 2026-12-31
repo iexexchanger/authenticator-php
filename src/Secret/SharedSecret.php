@@ -10,34 +10,40 @@ use IEXExchanger\Authenticator\Internal\Secret\SecretLengthPolicy;
 use IEXExchanger\Authenticator\Internal\SensitiveString;
 
 /**
- * Represent the original symmetric key shared by an issuer and an authenticator.
+ * Keep the issuer's exact key behind separate binary and manual export operations.
  *
- * The object distinguishes key bytes from their Base32 representation. General import rules are
- * applied first. The selected protocol may impose a stricter length at the point of use.
+ * This object guarantees the general key length policy. The credential resource
+ * applies its own algorithm and any stricter byte requirement at the point of
+ * enrollment or verification.
  */
 final readonly class SharedSecret extends SensitiveString
 {
     /**
-     * Accept a binary key only after checking its length in bytes.
+     * Check the binary import budget before retaining any key material.
      *
-     * @internal Applications import existing credentials through SecretFactory.
+     * Both raw import and Base32 decoding converge on this constructor. The
+     * stored value therefore never depends on padding or letter case.
      *
-     * @param string $bytes Raw key material, including any zero bytes.
+     * @internal Use the secrets resource to choose an explicit representation.
      *
-     * @throws InvalidSecretException If the key contains fewer than 16 or more than 1,024 bytes.
+     * @param string $bytes Decoded key octets, including any embedded zero bytes.
+     *
+     * @throws InvalidSecretException If the binary length is outside 16 through 1,024 bytes.
      */
     public function __construct(#[\SensitiveParameter] string $bytes)
     {
         SecretLengthPolicy::validate(strlen($bytes));
+
         parent::__construct($bytes);
     }
 
     /**
-     * Expose the binary key to an authorized cryptographic operation.
+     * Supply the original key to an authorized local operation.
      *
-     * The returned string is no longer protected by this object's diagnostic safeguards.
+     * Unwrapped bytes can include any character. Use binary-safe storage and
+     * avoid logging the value or placing it in a text-only transport.
      *
-     * @return string The original bytes without padding, truncation or character conversion.
+     * @return string The complete binary key with no decoding, padding or truncation.
      */
     public function revealBytes(): string
     {
@@ -45,15 +51,15 @@ final readonly class SharedSecret extends SensitiveString
     }
 
     /**
-     * Export the manual setup value that corresponds to this exact key.
+     * Produce the same manual setup key that appears in the canonical link.
      *
-     * Displaying this value grants the same ability to generate responses as disclosing the original
-     * bytes. Only show it in a trusted enrollment flow.
+     * Anyone holding this representation can generate responses for the
+     * credential. Restrict disclosure to the intended enrollment channel.
      *
-     * @return string Uppercase RFC 4648 Base32 without trailing padding.
+     * @return string Uppercase RFC 4648 Base32 without padding or grouping characters.
      */
     public function revealBase32(): string
     {
-        return Base32Codec::encode($this->revealBytes());
+        return Base32Codec::encode($this->contents());
     }
 }

@@ -1,15 +1,47 @@
-/vendor/
+# Local dependency state and generated release artifacts stay outside the SDK.
+*.lock
+pnpm-lock*.yaml
+package-lock.json
+npm-shrinkwrap.json
+bun.lockb
+*.zip
+*.tgz
+*.sha256
 /dist/
-/composer.lock
-/examples/playground/
-/tests/Integration/PlaygroundTest.php
+/artifacts/
+/coverage/
+
+# Developer settings, temporary files and assistant notes are machine-specific.
+.idea/
+.vscode/
+.DS_Store
+*.log
+*.local.*
+*.swp
+*~
+/AGENTS.md
+/QUALITY_REVIEW.md
+/.codex/
+/.cache/
+
+# Credentials and local registry configuration never belong in a library checkout.
+.env
+.env.*
+.npmrc
+auth.json
+*.pem
+*.key
+*.p12
+
+# Keep shared .dist templates tracked while allowing private tool overrides.
+/vendor/
+/phpunit.xml
+/phpstan.neon
+/.php-cs-fixer.php
 /.phpunit.cache/
 /.phpunit.result.cache
 /.phpstan.cache/
 /.php-cs-fixer.cache
 /.pint.cache
-/coverage/
-.env
-.env.*
-!.env.example
-.DS_Store
+/examples/playground/
+/tests/Integration/PlaygroundTest.php

@@ -1,42 +1,58 @@
-# Executable examples
+# iEX Authenticator examples for PHP
 
-Run these commands from the root of a checkout of the [PHP SDK](../README.md).
-The scripts use public reference vectors and disposable local data.
-They require no account, database, authenticator device or live service.
+Start with [TOTP verification](verify-totp.php). The same code matches once and
+then fails when the example supplies the updated acceptance history. The SDK
+receives that history from the caller on every check.
+
+## Run from a source checkout
+
+Use 64-bit PHP 8.5 with the [core extensions](../README.md) and Composer.
+The PNG examples need GD with PNG support, Ctype, Iconv and the development
+QR encoder. Encrypted setup also needs Sodium.
 
 ```sh
 composer install
+php examples/verify-totp.php
 composer examples
 ```
 
-Each script starts at `Authenticator::` and selects a module. The issuance example calls
-`enroll()` once. The import example restores that registration through `import()`.
-Code verification uses fixed inputs so you can repeat a check without a clock or device.
+Each script runs independently with a public [reference value](../tests/Fixtures/README.md)
+or a disposable local registration. The scripts print outcomes and keep keys,
+submitted codes, setup links and images out of the output.
 
-To run a single example, pass its file name to PHP.
+## Set up a device
 
-```sh
-php examples/verify-totp.php
-```
-
-| File | What it demonstrates |
+| Example | What to look for |
 | --- | --- |
-| [create-enrollment.php](create-enrollment.php) | Create an iEX TOTP registration and get its setup URI and manual key. |
-| [parse-enrollment-uri.php](parse-enrollment-uri.php) | Import a registration with the strict iEX profile and verify the account label. |
-| [render-qr-code.php](render-qr-code.php) | Render an enrollment URI as a PNG in memory. |
-| [verify-totp.php](verify-totp.php) | Check a time-based code at a fixed Unix second and read the matched step. |
-| [verify-hotp.php](verify-hotp.php) | Find a match ahead of the expected counter and read the next counter. |
-| [verify-text-codes.php](verify-text-codes.php) | Verify the iEX mixed and uppercase letter formats. |
-| [verify-ocra-response.php](verify-ocra-response.php) | Preserve leading zeros in an eight-digit OCRA question. |
-| [create-scan-challenge.php](create-scan-challenge.php) | Issue a payment challenge while preserving the amount's decimal precision. |
-| [verify-scan-response.php](verify-scan-response.php) | Check a reference response against the original payload, service ID and deadline. |
-| [encrypted-enrollment.php](encrypted-enrollment.php) | Create an encrypted setup image and keep the key separate. Requires PHP Sodium. |
-| [generate-recovery-codes.php](generate-recovery-codes.php) | Generate ten recovery codes and print only the count. |
+| [Confirm a registration](create-enrollment.php) | Issue one pending key, simulate manual entry and verify the first code with `$auth->totp`. |
+| [Import a setup link](parse-enrollment-uri.php) | Use `forProfile` to restore a six-digit TOTP device, check its label and read a mixed batch. |
+| [Display a QR](render-qr-code.php) | Give the protected URI directly to the local renderer and keep the PNG in memory. |
+| [Protect the setup image](encrypted-enrollment.php) | Prepare an encrypted QR and a separate unlock key for a five-minute confirmation window. |
+| [Issue recovery codes](generate-recovery-codes.php) | Request one replacement batch and inspect its size without displaying the values. |
 
-The two Scan scripts run independently. Issuing a challenge generates a new nonce.
-The verification script uses a fixed request with its known response. Neither script
-executes a payment.
+The enrollment simulation combines both sides in one process. In an application,
+the device generates the first code. The service verifies the submitted code
+against the pending key and records the accepted step when it activates the device.
 
-The PNG script needs `bacon/bacon-qr-code`, GD with PNG support, Ctype and Iconv.
-A development install includes the encoder. The remaining nine scripts run with
-the core dependencies alone.
+## Check a sign-in
+
+| Example | What to look for |
+| --- | --- |
+| [TOTP](verify-totp.php) | Keep step zero as valid history and pass the accepted step into a later check. |
+| [HOTP](verify-hotp.php) | Start at counter 3, find a match at 5 and advance to 6. |
+| [Text codes](verify-text-codes.php) | Give a handler only the selected verifier for a six-symbol mixed or letters profile. |
+| [OCRA](verify-ocra-response.php) | Preserve all eight characters of the original question, including leading zeros. |
+
+Enforce attempt limits and commit each successful acceptance atomically in
+the host application. The [security guide](../SECURITY.md) explains how to
+handle concurrent attempts and protect credentials.
+
+## Review a Scan operation
+
+[Issue a payment](create-scan-challenge.php) to see how the exact decimal amount
+and a fresh nonce become part of the pending request. Keep the original bytes
+with the operation.
+
+[Verify a withdrawal](verify-scan-response.php) with a separate public fixture.
+Its known response matches at second 159 and fails at the exclusive deadline
+of 160. Neither example moves funds.

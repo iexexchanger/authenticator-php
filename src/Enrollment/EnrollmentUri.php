@@ -7,19 +7,22 @@ namespace IEXExchanger\Authenticator\Enrollment;
 use IEXExchanger\Authenticator\Internal\SensitiveString;
 
 /**
- * Carry a complete registration link between the enrollment module and a trusted renderer.
+ * Protect the exact setup payload until a trusted component needs its bytes.
  *
- * A setup link contains the shared key. Anyone who obtains a copy can enroll another device with the
- * same credential.
+ * A plain setup URI exposes the entire credential. A sealed IEXSETUP1 payload
+ * belongs on the QR channel alone and requires a separate unlock value.
  */
 final readonly class EnrollmentUri extends SensitiveString
 {
     /**
-     * Store the URI in the exact form produced by the canonical encoder.
+     * Preserve a completed wire payload without another encoding pass.
      *
-     * @internal Import untrusted links through EnrollmentUriParser.
+     * This wrapper does not classify or validate untrusted text. The enrollment
+     * reader performs those checks before producing a canonical link.
      *
-     * @param string $uri Encoded otpauth or iexauth registration link or encrypted setup payload.
+     * @internal Created by the enrollment codec or setup envelope writer.
+     *
+     * @param string $uri Canonical registration link or authenticated setup payload.
      */
     public function __construct(#[\SensitiveParameter] string $uri)
     {
@@ -27,9 +30,12 @@ final readonly class EnrollmentUri extends SensitiveString
     }
 
     /**
-     * Export a setup link for a client that accepts registration data directly.
+     * Release the exact payload for a client or an in-process renderer.
      *
-     * @return string The entire link, including the secret. It must never be sent to an external QR service.
+     * The unwrapped value is sensitive. Keep it out of remote image services,
+     * browser history, analytics and application logs.
+     *
+     * @return string Unmodified setup bytes ready for the intended delivery channel.
      */
     public function reveal(): string
     {

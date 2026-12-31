@@ -9,22 +9,25 @@ use IEXExchanger\Authenticator\Enrollment\EnrollmentUri;
 use IEXExchanger\Authenticator\Exception\QrRenderingException;
 
 /**
- * Render a setup link or an issued operation using a trusted local image backend.
+ * Select a local PNG backend when constructing a client for a trusted application.
  *
- * An implementation can see the complete input, including enrollment key material. Keep rendering
- * local and avoid caching, logging or persisting the payload.
+ * An implementation receives the entire registration or approval request. It must protect
+ * the value and the resulting image equally, keep both in memory and leave the application's
+ * output stream untouched. The verification resources run independently of image support.
  */
 interface QrCodeRenderer
 {
     /**
-     * Return PNG bytes without modifying the supplied payload or writing to the caller's output
-     * stream.
+     * Encode the complete payload in a single, scannable symbol.
      *
-     * @param EnrollmentUri|ScanChallenge $payload A setup link or the original operation for device review.
+     * Original escaping, decimal precision and letter case are significant. Reject any
+     * input that cannot fit without modification and omit its contents from diagnostics.
      *
-     * @return string PNG image bytes that require the same protection as the supplied value.
+     * @param EnrollmentUri|ScanChallenge $payload Registration link, encrypted setup or pending operation.
      *
-     * @throws QrRenderingException If the complete input cannot be encoded or rendered.
+     * @return string Binary PNG ready for delivery to the intended user.
+     *
+     * @throws QrRenderingException If the backend is unavailable or a complete image cannot be produced.
      */
     public function renderPng(#[\SensitiveParameter] EnrollmentUri|ScanChallenge $payload): string;
 }

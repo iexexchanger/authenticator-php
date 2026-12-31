@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Exception;
 
 /**
- * A HOTP credential has reached its final representable position.
+ * Report an HOTP position whose successor cannot be represented.
  *
- * There is no successor for a successful verification. A new registration is required before the
- * service can advance another counter for this credential.
+ * Generation may still describe the final integer position. Verification requires
+ * a position the host can persist after a match. Retire or replace the credential
+ * before proceeding and keep the counter from wrapping back to zero.
  */
 final class CounterExhaustedException extends AuthenticatorException
 {

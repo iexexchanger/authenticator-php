@@ -6,6 +6,7 @@ namespace IEXExchanger\Authenticator\Tests\Integration;
 
 use IEXExchanger\Authenticator\Authenticator;
 use IEXExchanger\Authenticator\Challenge\ScanContext;
+use IEXExchanger\Authenticator\Configuration;
 use IEXExchanger\Authenticator\Enrollment\EnrollmentUri;
 use IEXExchanger\Authenticator\Exception\QrCapacityExceededException;
 use IEXExchanger\Authenticator\Plugins\Qr\QrCodeRenderer;
@@ -29,20 +30,46 @@ final class QrCodeTest extends TestCase
     public function testBuiltInRendererReturnsPng(): void
     {
         $authenticator = new Authenticator();
-        $enrollment = $authenticator->scan()->createEnrollment('demo');
+        $enrollment = $authenticator->scan->enroll('demo');
         $context = new ScanContext('demo', 10, 20);
-        $operation = $authenticator->scan()->forWithdrawal($context, '0.01', 'BTC', 'wallet');
+        $operation = $authenticator->scan->forWithdrawal($context, '0.01', 'BTC', 'wallet');
         $level = ob_get_level();
 
         foreach ([$enrollment->uri, $operation] as $payload) {
-            $png = $authenticator->qrCodes()->renderPng($payload);
+            $png = $authenticator->qr->renderPng($payload);
             self::assertSame($level, ob_get_level());
             self::assertTrue(str_starts_with($png, "\x89PNG\r\n\x1a\n"));
             $size = getimagesizefromstring($png);
             self::assertIsArray($size);
             self::assertSame($size[0], $size[1]);
             self::assertSame(IMAGETYPE_PNG, $size[2]);
+            $this->assertReadableMargin($png, $size[0]);
         }
+    }
+
+    /**
+     * Check the four-module white border separating the three finder patterns from the page.
+     *
+     * The built-in encoder uses six pixels per module. Verify the inner corner of each
+     * finder pattern alongside the adjacent white pixels without retaining the image.
+     *
+     * @param string $png In-memory output of the local rendering plugin.
+     * @param int $size Width and height of the decoded square in pixels.
+     *
+     * @return void
+     */
+    private function assertReadableMargin(#[\SensitiveParameter] string $png, int $size): void
+    {
+        $image = imagecreatefromstring($png);
+        self::assertNotFalse($image);
+
+        $margin = 4 * 6;
+        self::assertSame(0, $size % 6);
+        self::assertSame(0xffffff, imagecolorat($image, $margin - 1, $margin));
+        self::assertSame(0xffffff, imagecolorat($image, $margin, $margin - 1));
+        self::assertSame(0, imagecolorat($image, $margin, $margin));
+        self::assertSame(0, imagecolorat($image, $size - $margin - 1, $margin));
+        self::assertSame(0, imagecolorat($image, $margin, $size - $margin - 1));
     }
 
     /**
@@ -63,7 +90,7 @@ final class QrCodeTest extends TestCase
 
         try {
             echo 'application output';
-            $png = $authenticator->qrCodes()->renderPng($uri);
+            $png = $authenticator->qr->renderPng($uri);
 
             self::assertSame('application output', ob_get_contents());
             self::assertTrue(str_starts_with($png, "\x89PNG\r\n\x1a\n"));
@@ -86,7 +113,7 @@ final class QrCodeTest extends TestCase
         self::assertSame(2332, strlen($uri->reveal()));
 
         $this->expectException(QrCapacityExceededException::class);
-        $authenticator->qrCodes()->renderPng($uri);
+        $authenticator->qr->renderPng($uri);
     }
 
     /**
@@ -98,11 +125,11 @@ final class QrCodeTest extends TestCase
     public function testInjectedRendererIsUsed(): void
     {
         $renderer = $this->createMock(QrCodeRenderer::class);
-        $authenticator = new Authenticator(qrCodeRenderer: $renderer);
-        $uri = $authenticator->totp()->iex()->createEnrollment('demo', 'account')->uri;
+        $authenticator = new Authenticator(new Configuration(qrRenderer: $renderer));
+        $uri = $authenticator->totp->enroll('demo', 'account')->uri;
 
         $renderer->expects(self::once())->method('renderPng')->with(self::identicalTo($uri))->willReturn('image');
-        self::assertSame('image', $authenticator->qrCodes()->renderPng($uri));
+        self::assertSame('image', $authenticator->qr->renderPng($uri));
     }
 
     /**
@@ -114,12 +141,14 @@ final class QrCodeTest extends TestCase
     {
         $first = $this->createStub(QrCodeRenderer::class);
         $second = $this->createStub(QrCodeRenderer::class);
-        $legacy = new Authenticator(qrCodeRenderer: $first);
+        $issuer = new Authenticator(new Configuration(qrRenderer: $first));
+        $reviewer = new Authenticator(new Configuration(qrRenderer: $second));
+        $defaults = new Authenticator();
 
-        self::assertSame($second, Authenticator::qr(renderer: $second));
-        self::assertSame($first, $legacy->qrCodes());
-        self::assertNotSame($first, Authenticator::qr());
-        self::assertNotSame($second, Authenticator::qr());
+        self::assertSame($second, $reviewer->qr);
+        self::assertSame($first, $issuer->qr);
+        self::assertNotSame($first, $defaults->qr);
+        self::assertNotSame($second, $defaults->qr);
     }
 
     /**
@@ -137,9 +166,9 @@ final class QrCodeTest extends TestCase
     {
         $issuer = str_repeat('!', 80);
         $account = str_repeat('a', $accountLength);
-        $secret = $authenticator->secrets()->fromBytes(str_repeat('x', 1024));
+        $secret = $authenticator->secrets->fromBytes(str_repeat('x', 1024));
         $uri = 'otpauth://totp/' . $issuer . ':' . $account . '?secret=' . $secret->revealBase32();
 
-        return $authenticator->enrollmentUris()->parse($uri)->uri;
+        return $authenticator->enrollment->parse($uri)->uri;
     }
 }

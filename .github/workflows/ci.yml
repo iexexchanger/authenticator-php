@@ -16,27 +16,51 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Reject tracked local files and dependency locks
+        run: |
+          git ls-files --cached --ignored --exclude-standard
+          test -z "$(git ls-files --cached --ignored --exclude-standard)"
+
       - uses: shivammathur/setup-php@e8d43d139fbfbe401c32ef3a3a32e14075f20122
         with:
           php-version: '8.5'
-          extensions: intl, sodium, gd, ctype, iconv, dom, mbstring, phar, xml, xmlwriter
+          extensions: intl, sodium, gd, ctype, iconv, dom, mbstring, phar, xml, xmlwriter, zip
           coverage: xdebug
           tools: composer:v2
 
-      - name: Check the runtime-only installation
+      - name: Resolve and audit development tools and optional integrations
         run: |
-          composer install --no-interaction --no-dev --prefer-dist
-          composer check-platform-reqs --no-dev
-          php tests/Consumer/without-qr.php
-
-      - name: Install development tools and the optional image backend
-        run: |
-          composer install --no-interaction --prefer-dist
+          composer install --no-interaction --prefer-dist --no-plugins --no-scripts
           composer check-platform-reqs
+          composer audit
+          test ! -e composer.lock
           composer dump-autoload --optimize --strict-psr --strict-ambiguous
 
-      - name: Run package checks and verify the production ZIP
-        run: composer check
+      - name: Check the source and build a verified production ZIP
+        run: |
+          TZ=UTC composer check
+          (cd dist && sha256sum --check authenticator-php.zip.sha256)
+
+      - name: Require identical ZIP bytes from UTC and Dubai builds
+        run: |
+          mv dist/authenticator-php.zip "$RUNNER_TEMP/utc.zip"
+          TZ=Asia/Dubai composer package
+          cmp "$RUNNER_TEMP/utc.zip" dist/authenticator-php.zip
+          (cd dist && sha256sum --check authenticator-php.zip.sha256)
+
+      - name: Run the packaged guide and a consumer without image dependencies
+        env:
+          COMPOSER_ROOT_VERSION: '2.0.0'
+        run: |
+          consumer="$(mktemp -d)"
+          unzip -q dist/authenticator-php.zip -d "$consumer"
+          composer --working-dir="$consumer" validate
+          composer --working-dir="$consumer" install --no-dev --prefer-dist --no-scripts --no-plugins --no-interaction
+          composer --working-dir="$consumer" check-platform-reqs --no-dev
+          composer --working-dir="$consumer" audit
+          test ! -e "$consumer/composer.lock"
+          php tests/Consumer/without-qr.php "$consumer"
+          php tests/Consumer/verify-readme.php "$consumer"
 
       - name: Report executable line coverage
         env:

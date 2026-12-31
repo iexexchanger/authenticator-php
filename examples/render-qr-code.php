@@ -6,17 +6,21 @@ use IEXExchanger\Authenticator\Authenticator;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-$registration = Authenticator::totp()->enroll(
+$auth = new Authenticator();
+$pending = $auth->totp->enroll(
     issuer: 'Example',
     accountName: 'demo@example.test',
-    searchDomain: 'login.example.test',
 );
 
-// The built-in PNG renderer requires bacon/bacon-qr-code, GD, Iconv and Ctype.
-$png = Authenticator::qr()->renderPng($registration->uri);
+/*
+ * The local renderer accepts the protected URI directly. Pass the returned
+ * bytes to the authenticated setup screen with caching disabled. A copy of
+ * this image contains everything needed to reproduce the device key.
+ */
+$png = $auth->qr->renderPng($pending->uri);
 
 if (!str_starts_with($png, "\x89PNG\r\n\x1a\n")) {
-    throw new RuntimeException('Expected an in-memory PNG image.');
+    throw new RuntimeException('The local renderer returned an unexpected image format.');
 }
 
-echo "The enrollment QR was rendered in memory.\n";
+echo "Rendered the setup QR in memory.\n";

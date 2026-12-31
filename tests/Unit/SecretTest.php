@@ -24,7 +24,7 @@ final class SecretTest extends TestCase
      */
     public function testCanonicalFormsRoundTrip(): void
     {
-        $factory = (new Authenticator())->secrets();
+        $factory = (new Authenticator())->secrets;
 
         foreach ([16, 17, 18, 19, 20, 32, 64, 1024] as $length) {
             $bytes = str_repeat("\xa5", $length);
@@ -34,6 +34,27 @@ final class SecretTest extends TestCase
             self::assertTrue(hash_equals($bytes, $factory->fromBase32(strtolower($encoded))->revealBytes()));
             self::assertTrue(hash_equals($bytes, $factory->fromBase32($padded)->revealBytes()));
         }
+    }
+
+    /**
+     * Keep opaque key bytes distinct from the human-readable setup alphabet.
+     *
+     * The public RFC 4226 input has the same spelling as a plausible raw ASCII
+     * key after encoding. Each representation must use its own import path.
+     *
+     * @return void
+     */
+    public function testImportNeverInfersTheRepresentation(): void
+    {
+        $secrets = (new Authenticator())->secrets;
+        $manualKey = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+        $encoded = $secrets->fromBase32($manualKey);
+        $binary = $secrets->fromBytes($manualKey);
+
+        self::assertSame('12345678901234567890', $encoded->revealBytes());
+        self::assertSame($manualKey, $binary->revealBytes());
+        self::assertSame($manualKey, $encoded->revealBase32());
+        self::assertNotSame($encoded->revealBytes(), $binary->revealBytes());
     }
 
     /**
@@ -47,6 +68,7 @@ final class SecretTest extends TestCase
         yield 'empty' => [''];
         yield 'invalid final group' => [str_repeat('A', 25)];
         yield 'short' => [str_repeat('A', 24)];
+        yield 'oversized padded transport' => [str_repeat('A', 1641)];
         yield 'long' => [str_repeat('A', 1640)];
         yield 'trailing bits' => [str_repeat('A', 25) . 'B'];
         yield 'internal padding' => [$valid . '=AAAAA'];
@@ -67,7 +89,7 @@ final class SecretTest extends TestCase
     public function testRejectsInvalidEncoding(string $encoded): void
     {
         $this->expectException(InvalidSecretException::class);
-        (new Authenticator())->secrets()->fromBase32($encoded);
+        (new Authenticator())->secrets->fromBase32($encoded);
     }
 
     /**
@@ -78,6 +100,6 @@ final class SecretTest extends TestCase
     public function testRejectsOversizedRawKey(): void
     {
         $this->expectException(InvalidSecretException::class);
-        (new Authenticator())->secrets()->fromBytes(str_repeat('x', 1025));
+        (new Authenticator())->secrets->fromBytes(str_repeat('x', 1025));
     }
 }

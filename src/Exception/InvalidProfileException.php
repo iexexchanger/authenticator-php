@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Exception;
 
 /**
- * A requested algorithm setting or verification limit falls outside the supported range.
+ * Identify issuer settings or verification bounds outside the supported policy.
  *
- * Callers should select the original issuer profile. Silently reducing the width or widening the
- * window would change which submissions are eligible.
+ * Review the original enrollment and selected time window or counter look-ahead.
+ * Changing the code width or silently widening a search would alter the set of
+ * submissions eligible for the same credential.
  */
 final class InvalidProfileException extends AuthenticatorException
 {

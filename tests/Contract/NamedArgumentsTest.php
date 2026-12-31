@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Tests\Contract;
 
 use IEXExchanger\Authenticator\Authenticator;
+use IEXExchanger\Authenticator\Profile\TotpProfile;
 use IEXExchanger\Authenticator\Secret\SharedSecret;
 use IEXExchanger\Authenticator\Verification\CounterBasedCodeVerifier;
 use IEXExchanger\Authenticator\Verification\TimeBasedCodeVerifier;
@@ -21,6 +22,21 @@ use SensitiveParameter;
  */
 final class NamedArgumentsTest extends TestCase
 {
+    private Authenticator $auth;
+
+    /**
+     * Build a fresh client per scenario so every assertion exercises the public assembly path.
+     *
+     * Multiple device policies within a scenario deliberately share this client, which
+     * exposes any accidental configuration changes between resource selections.
+     *
+     * @return void
+     */
+    protected function setUp(): void
+    {
+        $this->auth = new Authenticator();
+    }
+
     /**
      * Require trace redaction for setup links, standalone key imports and generated values.
      *
@@ -32,85 +48,46 @@ final class NamedArgumentsTest extends TestCase
     public function testCredentialArgumentsAreSensitiveAcrossModuleBoundaries(): void
     {
         $modules = [
-            Authenticator::totp(),
-            Authenticator::hotp(),
-            Authenticator::mixedCodes(),
-            Authenticator::letterCodes(),
-            Authenticator::ocra(),
-            Authenticator::scan(),
+            $this->auth->totp,
+            $this->auth->hotp,
+            $this->auth->mixed,
+            $this->auth->letters,
+            $this->auth->ocra,
+            $this->auth->scan,
         ];
 
         foreach ($modules as $module) {
             $this->checkSensitiveInput($module, 'import', 'uri');
         }
 
-        $totp = Authenticator::totp();
-        $secret = Authenticator::secrets()->fromBytes('12345678901234567890123456789012');
+        $totp = $this->auth->totp;
+        $secret = $this->auth->secrets->fromBytes('12345678901234567890123456789012');
         $frame = $totp->generate($secret, 59);
 
-        $this->checkSensitiveInput(Authenticator::secrets(), 'fromBytes', 'bytes');
-        $this->checkSensitiveInput(Authenticator::secrets(), 'fromBase32', 'base32');
-        $this->checkSensitiveInput(Authenticator::enrollmentUris(), 'parse', 'uri');
-        $this->checkSensitiveInput(Authenticator::enrollmentUris(), 'parseBatch', 'uris');
-        $this->checkSensitiveInput(Authenticator::qr(), 'renderPng', 'payload');
+        $this->checkSensitiveInput($this->auth->secrets, 'fromBytes', 'bytes');
+        $this->checkSensitiveInput($this->auth->secrets, 'fromBase32', 'base32');
+        $this->checkSensitiveInput($this->auth->enrollment, 'parse', 'uri');
+        $this->checkSensitiveInput($this->auth->enrollment, 'parseBatch', 'uris');
+        $this->checkSensitiveInput($this->auth->enrollment, 'encrypt', 'enrollment');
+        $this->checkSensitiveInput($this->auth->qr, 'renderPng', 'payload');
         $this->checkSensitiveInput($totp, 'generate', 'secret');
         $this->checkSensitiveInput($frame, '__construct', 'code');
     }
 
     /**
-     * Inspect the concrete methods called by PHP and compare their parameter order with the public
-     * contract.
-     *
-     * The implementation itself must mark sensitive inputs and warn when a verification result is
-     * ignored. Attributes declared only on an interface do not provide those guarantees.
-     *
-     * @return void
-     */
-    public function testVerifierContracts(): void
-    {
-        $authenticator = new Authenticator();
-        $timed = [$authenticator->totp()->iex(), $authenticator->mixedCodes(), $authenticator->letterCodes()];
-        $arguments = ['secret', 'submittedCode', 'unixSeconds', 'lastAcceptedStep', 'window'];
-
-        foreach ($timed as $module) {
-            $this->checkMethod($module, 'matchCode', $arguments, ['secret', 'submittedCode']);
-            self::assertSame(3, (new ReflectionMethod($module, 'matchCode'))->getNumberOfRequiredParameters());
-        }
-
-        $this->checkMethod(
-            $authenticator->hotp(),
-            'matchCode',
-            ['secret', 'submittedCode', 'expectedCounter', 'lookAhead'],
-            ['secret', 'submittedCode'],
-        );
-        $this->checkMethod(
-            $authenticator->ocra(),
-            'verifyResponse',
-            ['secret', 'question', 'submittedResponse'],
-            ['secret', 'question', 'submittedResponse'],
-        );
-        $this->checkMethod(
-            $authenticator->scan(),
-            'verifyResponse',
-            ['secret', 'originalPayload', 'expectedServiceId', 'submittedResponse', 'unixSeconds'],
-            ['secret', 'originalPayload', 'submittedResponse'],
-        );
-    }
-
-    /**
      * Verify the public parameter names and attributes of the preferred module methods.
      *
-     * Existing callers still invoke the original verification interfaces. Both surfaces
-     * must protect the same arguments and signal when a decision would be discarded.
+     * The concrete declarations must protect each sensitive argument and require
+     * an explicit decision even when called through a narrow verifier interface.
      *
      * @return void
      */
     public function testModuleVerificationArguments(): void
     {
         $timed = [
-            Authenticator::totp(),
-            Authenticator::mixedCodes(),
-            Authenticator::letterCodes(),
+            $this->auth->totp,
+            $this->auth->mixed,
+            $this->auth->letters,
         ];
 
         foreach ($timed as $module) {
@@ -123,19 +100,19 @@ final class NamedArgumentsTest extends TestCase
         }
 
         $this->checkMethod(
-            Authenticator::hotp(),
+            $this->auth->hotp,
             'verify',
             ['secret', 'code', 'expectedCounter', 'lookAhead'],
             ['secret', 'code'],
         );
         $this->checkMethod(
-            Authenticator::ocra(),
+            $this->auth->ocra,
             'verify',
             ['secret', 'question', 'response'],
             ['secret', 'question', 'response'],
         );
         $this->checkMethod(
-            Authenticator::scan(),
+            $this->auth->scan,
             'verify',
             ['secret', 'originalPayload', 'expectedServiceId', 'response', 'unixSeconds'],
             ['secret', 'originalPayload', 'response'],
@@ -152,12 +129,11 @@ final class NamedArgumentsTest extends TestCase
      */
     public function testCallThroughInterfaces(): void
     {
-        $authenticator = new Authenticator();
-        $key = $authenticator->secrets()->fromBytes(bytes: '12345678901234567890');
+        $key = $this->auth->secrets->fromBytes(bytes: '12345678901234567890');
 
         $this->verifyThroughContracts(
-            timed: $authenticator->totp()->compatible(),
-            counter: $authenticator->hotp(digits: 6),
+            timed: $this->auth->forProfile(TotpProfile::compatible()),
+            counter: $this->auth->hotp,
             secret: $key,
         );
     }
@@ -176,16 +152,16 @@ final class NamedArgumentsTest extends TestCase
         CounterBasedCodeVerifier $counter,
         #[SensitiveParameter] SharedSecret $secret,
     ): void {
-        $timeMatch = $timed->matchCode(
+        $timeMatch = $timed->verify(
             secret: $secret,
-            submittedCode: '755224',
+            code: '755224',
             unixSeconds: 0,
             lastAcceptedStep: null,
             window: null,
         );
-        $counterMatch = $counter->matchCode(
+        $counterMatch = $counter->verify(
             secret: $secret,
-            submittedCode: '755224',
+            code: '755224',
             expectedCounter: 0,
             lookAhead: 0,
         );

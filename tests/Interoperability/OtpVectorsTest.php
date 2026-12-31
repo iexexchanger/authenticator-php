@@ -6,6 +6,9 @@ namespace IEXExchanger\Authenticator\Tests\Interoperability;
 
 use IEXExchanger\Authenticator\Authenticator;
 use IEXExchanger\Authenticator\Profile\HmacAlgorithm;
+use IEXExchanger\Authenticator\Profile\HotpProfile;
+use IEXExchanger\Authenticator\Profile\LetterCodeProfile;
+use IEXExchanger\Authenticator\Profile\MixedCodeProfile;
 use IEXExchanger\Authenticator\Profile\TotpProfile;
 use PHPUnit\Framework\TestCase;
 
@@ -30,6 +33,7 @@ final class OtpVectorsTest extends TestCase
     public function testNumericProfilesAgainstRust(): void
     {
         $lines = $this->fixture('otp.ndjson', 64);
+        $sdk = new Authenticator();
 
         foreach ($lines as $index => $line) {
             $row = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
@@ -41,11 +45,11 @@ final class OtpVectorsTest extends TestCase
             self::assertIsInt($row['digits'] ?? null);
             $bytes = hex2bin($row['secret_hex']);
             self::assertIsString($bytes);
-            $secret = Authenticator::secrets()->fromBytes($bytes);
+            $secret = $sdk->secrets->fromBytes($bytes);
             $case = 'otp.ndjson #' . ($index + 1);
 
             if ($row['kind'] === 'hotp') {
-                $hotp = Authenticator::hotp($row['digits']);
+                $hotp = $sdk->forProfile(new HotpProfile($row['digits']));
                 self::assertIsInt($row['counter'] ?? null);
                 $counter = $row['counter'];
                 $actual = $hotp->generate($secret, $counter);
@@ -71,7 +75,7 @@ final class OtpVectorsTest extends TestCase
                 digits: $row['digits'],
                 periodSeconds: $period,
             );
-            $totp = Authenticator::totp($profile);
+            $totp = $sdk->forProfile($profile);
 
             $frame = $totp->generate($secret, $now);
             $match = $totp->verify($secret, $row['code'], $now);
@@ -95,14 +99,16 @@ final class OtpVectorsTest extends TestCase
      */
     public function testTextProfilesAgainstRust(): void
     {
-        $secret = Authenticator::secrets()->fromBytes(self::REFERENCE_KEY);
+        $sdk = new Authenticator();
+        $secret = $sdk->secrets->fromBytes(self::REFERENCE_KEY);
 
         foreach (['mixed-v1.tsv' => 33, 'letters-v1.tsv' => 15] as $name => $count) {
             foreach ($this->fixture($name, $count) as $index => $line) {
                 [$length, $time, $code] = explode("\t", $line);
-                $module = $name === 'mixed-v1.tsv'
-                    ? Authenticator::mixedCodes((int) $length)
-                    : Authenticator::letterCodes((int) $length);
+                $profile = $name === 'mixed-v1.tsv'
+                    ? new MixedCodeProfile((int) $length)
+                    : new LetterCodeProfile((int) $length);
+                $module = $sdk->forProfile($profile);
                 $now = (int) $time;
                 $step = intdiv($now, 30);
 
@@ -125,8 +131,9 @@ final class OtpVectorsTest extends TestCase
      */
     public function testScanAcceptsOnlyTheOriginalOperation(): void
     {
-        $secret = Authenticator::secrets()->fromBytes(self::REFERENCE_KEY);
-        $scan = Authenticator::scan();
+        $sdk = new Authenticator();
+        $secret = $sdk->secrets->fromBytes(self::REFERENCE_KEY);
+        $scan = $sdk->scan;
         $operations = $this->fixture('actions.tsv', 7);
         $operations[] = "IEX-SIGN-1|demo|PAY|45.12|USD|A-24|0123456789abcdef0123456789abcdef|160\t92618646";
 
@@ -150,8 +157,9 @@ final class OtpVectorsTest extends TestCase
      */
     public function testOcraQuestions(): void
     {
-        $secret = Authenticator::secrets()->fromBytes('12345678901234567890');
-        $ocra = Authenticator::ocra();
+        $sdk = new Authenticator();
+        $secret = $sdk->secrets->fromBytes('12345678901234567890');
+        $ocra = $sdk->ocra;
 
         $answers = [
             '237653',

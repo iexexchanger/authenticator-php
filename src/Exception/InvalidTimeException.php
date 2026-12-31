@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Exception;
 
 /**
- * A caller supplied a timestamp or prior step before the Unix epoch.
+ * Reject a Unix timestamp or prior acceptance step below zero.
  *
- * Both inputs are measured from zero. For a credential with no accepted step, pass null explicitly
- * instead of a negative sentinel.
+ * The Unix epoch and step zero are valid inputs. Pass null for absent acceptance
+ * history and check the source and unit of any invalid integer before repeating
+ * a verification attempt.
  */
 final class InvalidTimeException extends AuthenticatorException
 {

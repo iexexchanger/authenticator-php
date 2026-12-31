@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Exception;
 
 /**
- * The supplied operation cannot be expressed by the selected Scan protocol.
+ * Reject an operation the device cannot display exactly as requested.
  *
- * Review the service identifier, original amount, target and validity interval before issuing a new
- * challenge. Never shorten a target to force it into the wire format.
+ * Review the selected action, identity, amount, destination and deadline before issuing
+ * another request. Changing precision or shortening an identifier changes the operation
+ * the user would be asked to approve.
  */
 final class InvalidChallengeException extends AuthenticatorException
 {

@@ -5,35 +5,39 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Challenge;
 
 use IEXExchanger\Authenticator\Exception\InvalidChallengeException;
-use IEXExchanger\Authenticator\Internal\Challenge\ScanPayloadCodec;
+use IEXExchanger\Authenticator\Internal\Challenge\ScanRules;
 
 /**
- * Fix the service and validity interval for issuing one or more related Scan challenges.
+ * Bind issuance to a service and an explicit interval before selecting a Scan action.
  *
- * The application captures time once for issuance. Verification must take a new time sample and use
- * the service identifier associated with the original enrollment.
+ * The host samples its clock once and chooses the first invalid Unix second. Several
+ * requests may share an interval. Each receives an independent nonce, and every later
+ * verification requires a new trusted time sample.
  */
 final readonly class ScanContext
 {
     /**
-     * Check the issuing service and the exclusive deadline before building an operation.
+     * Check service identity and the permitted lifetime while both timestamps are available.
      *
-     * @param string $serviceId Exact ASCII identifier encoded in the device registration.
-     * @param int $unixSeconds Trusted Unix second at issuance.
-     * @param int $expiresAt First invalid Unix second, between 1 and 120 seconds after issuance.
+     * Only the service and deadline travel in the message. The host can retain the original
+     * issuance time to enforce any shorter local review policy.
      *
-     * @throws InvalidChallengeException If the identifier or the requested lifetime is invalid.
+     * @param string $serviceId Exact service identifier associated with the enrolled device.
+     * @param int $unixSeconds Non-negative Unix second when the request is created.
+     * @param int $expiresAt Exclusive deadline one through 120 seconds after issuance.
+     *
+     * @throws InvalidChallengeException If the identifier, time or deadline is outside the protocol limits.
      */
     public function __construct(
         #[\SensitiveParameter] public string $serviceId,
         public int $unixSeconds,
         public int $expiresAt,
     ) {
-        if (!ScanPayloadCodec::isIdentifier($serviceId)) {
+        if (!ScanRules::isIdentifier($serviceId)) {
             throw new InvalidChallengeException('Invalid Scan service identifier.');
         }
 
-        if (!ScanPayloadCodec::isWithinLifetime($unixSeconds, $expiresAt)) {
+        if (!ScanRules::isLive($unixSeconds, $expiresAt)) {
             throw new InvalidChallengeException('Scan lifetime must be between 1 and 120 seconds.');
         }
     }

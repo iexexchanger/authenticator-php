@@ -7,19 +7,23 @@ namespace IEXExchanger\Authenticator\Challenge;
 use IEXExchanger\Authenticator\Internal\SensitiveString;
 
 /**
- * Carry the exact operation that the user will review on the enrolled device.
+ * Keep the issued operation together through display and storage.
  *
- * The challenge contains visible operation fields, a fresh nonce and an expiry. Preserve its original
- * bytes so later verification covers the same operation the user saw.
+ * The original bytes are the only stable representation of the amount, target, nonce and
+ * deadline approved on a device. Diagnostic output hides those fields. A trusted renderer
+ * or the issuing application can explicitly retrieve the complete payload.
  */
 final readonly class ScanChallenge extends SensitiveString
 {
     /**
-     * Wrap a fully validated request after the operation schema and size checks have passed.
+     * Retain the result of the Scan resource's validation and framing in a protected value.
      *
-     * @internal Created by the Scan module.
+     * Wrapping unrelated text cannot establish the identity of its issuer. Verification
+     * always checks the service, operation grammar and lifetime again.
      *
-     * @param string $payload Complete ASCII request in the selected IEX-SIGN format.
+     * @internal Created during issuance by the Scan resource.
+     *
+     * @param string $payload Complete IEX-SIGN message, including the original operation nonce.
      */
     public function __construct(#[\SensitiveParameter] string $payload)
     {
@@ -27,9 +31,12 @@ final readonly class ScanChallenge extends SensitiveString
     }
 
     /**
-     * Read the issued bytes for trusted application use or local QR rendering.
+     * Obtain the exact bytes needed for local display or the host's pending record.
      *
-     * @return string Original payload, including decimal precision, target, nonce and expiration time.
+     * A disclosed copy contains transaction details. Keep it out of diagnostics and
+     * retain it only with the pending operation for the intended enrollment.
+     *
+     * @return string The original message without escaping or transport encoding.
      */
     public function revealPayload(): string
     {

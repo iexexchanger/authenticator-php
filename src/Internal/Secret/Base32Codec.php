@@ -5,25 +5,30 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Internal\Secret;
 
 use IEXExchanger\Authenticator\Exception\InvalidSecretException;
+use IEXExchanger\Authenticator\Secret\SharedSecret;
 use ParagonIE\ConstantTime\Base32;
 use RangeException;
 
 /**
- * Provide a single canonical RFC 4648 representation for registration keys and recovery values.
+ * Define one manual-key representation for the SDK's transport boundaries.
  *
- * Only the import path accepts lowercase input or terminal padding. Re-encoding catches aliases that a
- * permissive decoder could otherwise map to the same binary value.
+ * A decoder can accept multiple spellings for the same bytes. Restrict
+ * those variations to ASCII case and valid RFC 4648 padding by comparing
+ * each input with a freshly encoded representation.
  *
  * @internal
  */
 final class Base32Codec
 {
     /**
-     * Encode raw bytes in the form used for manual setup and URI query parameters.
+     * Encode the same bytes for manual entry, setup links or recovery display.
      *
-     * @param string $bytes Binary input, independent of the application's character encoding.
+     * These channels share the uppercase alphabet and omit terminal padding.
+     * No grouping characters or line breaks are introduced by the SDK.
      *
-     * @return string Uppercase Base32 with no trailing equals signs.
+     * @param string $bytes Validated key material or fresh recovery entropy.
+     *
+     * @return string Uppercase, unpadded Base32 ready for its transport field.
      */
     public static function encode(#[\SensitiveParameter] string $bytes): string
     {
@@ -31,22 +36,23 @@ final class Base32Codec
     }
 
     /**
-     * Validate the encoded size before allocating decoder buffers, then verify the canonical spelling.
+     * Bound decoding work, verify the spelling and immediately wrap the binary key.
      *
-     * A padded input is compared with the padded representation. An unpadded input must round-trip
-     * exactly after ASCII case folding. Key length policy runs on the decoded result.
+     * Each five input bytes occupy eight padded characters. The last block may
+     * also represent an overlong credential, so the binary import rule still
+     * applies after decoding. A round trip rejects nonzero unused bits.
      *
-     * @param string $encoded Encoded key from a setup link or manual entry.
+     * @param string $encoded Original setup text or once-decoded URI parameter.
      *
-     * @return string Decoded bytes ready for key length validation.
+     * @return SharedSecret A protected credential validated independently of its eventual profile.
      *
-     * @throws InvalidSecretException For malformed padding, invalid characters, excess length or nonzero unused bits.
+     * @throws InvalidSecretException If the spelling, padding, trailing bits or key length are invalid.
      */
-    public static function decode(#[\SensitiveParameter] string $encoded): string
+    public static function decodeKey(#[\SensitiveParameter] string $encoded): SharedSecret
     {
-        $maxLength = intdiv(SecretLengthPolicy::MAX_BYTES + 4, 5) * 8;
+        $maximumBlocks = intdiv(SecretLengthPolicy::MAX_BYTES + 4, 5);
 
-        if ($encoded === '' || strlen($encoded) > $maxLength) {
+        if ($encoded === '' || strlen($encoded) > $maximumBlocks * 8) {
             throw new InvalidSecretException('Base32 key length is outside the supported range.');
         }
 
@@ -70,6 +76,6 @@ final class Base32Codec
             throw new InvalidSecretException('Non-canonical Base32 encoding.');
         }
 
-        return $bytes;
+        return new SharedSecret($bytes);
     }
 }

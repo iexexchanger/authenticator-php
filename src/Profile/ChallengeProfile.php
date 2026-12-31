@@ -7,8 +7,9 @@ namespace IEXExchanger\Authenticator\Profile;
 /**
  * Identify the versioned registration format for a challenge-response credential.
  *
- * The backed values are the exact iexauth URI authorities understood by the mobile client. Each format
- * fixes its own algorithm and key length.
+ * The device recognizes each suite by the exact authority in the setup link.
+ * The selected suite fixes both the issuer's key size and the kind of input
+ * needed for a response. Questions and request bytes belong to the host.
  */
 enum ChallengeProfile: string
 {
@@ -17,6 +18,9 @@ enum ChallengeProfile: string
 
     /**
      * Return the key size shared by registration, import and response verification.
+     *
+     * Using the same policy for both paths prevents a locally imported key
+     * from being accepted at setup and rejected only at the first approval.
      *
      * @return 20|32 Twenty bytes for OCRA QN08 or thirty-two bytes for iEX Scan.
      */

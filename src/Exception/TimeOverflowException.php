@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Exception;
 
 /**
- * The end of a time step cannot be represented as a PHP integer.
+ * Indicate a time interval whose exclusive endpoint cannot fit in a PHP integer.
  *
- * A time-based code requires a complete validity interval. Returning a truncated or floating-point
- * timestamp could change which interval the caller accepts.
+ * A valid start alone is insufficient to describe the entire OTP interval. Check
+ * the supplied units and trusted clock. Rounding to a floating-point value could
+ * place a submission in the wrong step.
  */
 final class TimeOverflowException extends AuthenticatorException
 {

@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace IEXExchanger\Authenticator\Challenge;
 
 /**
- * Identify the kind of payout details a user is being asked to replace.
+ * Select the address category used for a payout destination change.
  *
- * The wire value is paired with SET in a PAYOUT request. A wallet identifier and an IBAN must remain
- * distinguishable on the device.
+ * The device receives the exact value alongside SET and the new address. The
+ * issuer must validate the actual IBAN or wallet address for its intended use
+ * before asking for confirmation. The category only identifies what to display.
  */
 enum DestinationType: string
 {

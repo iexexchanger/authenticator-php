@@ -8,12 +8,13 @@ use IEXExchanger\Authenticator\Exception\CounterExhaustedException;
 use IEXExchanger\Authenticator\Exception\InvalidCounterException;
 use IEXExchanger\Authenticator\Exception\InvalidEnrollmentException;
 use IEXExchanger\Authenticator\Exception\InvalidSecretException;
-use IEXExchanger\Authenticator\Internal\Challenge\ScanPayloadCodec;
-use IEXExchanger\Authenticator\Internal\Enrollment\EnrollmentUriEncoder;
+use IEXExchanger\Authenticator\Internal\Challenge\ScanRules;
 use IEXExchanger\Authenticator\Internal\Enrollment\LabelNormalizer;
+use IEXExchanger\Authenticator\Internal\Enrollment\LinkCodec;
+use IEXExchanger\Authenticator\Internal\Enrollment\SearchDomain;
 use IEXExchanger\Authenticator\Internal\RedactsSensitiveData;
 use IEXExchanger\Authenticator\Internal\Secret\SecretLengthPolicy;
-use IEXExchanger\Authenticator\Internal\Verification\CounterMatcher;
+use IEXExchanger\Authenticator\Internal\Verification\CounterRange;
 use IEXExchanger\Authenticator\Profile\ChallengeProfile;
 use IEXExchanger\Authenticator\Profile\HotpProfile;
 use IEXExchanger\Authenticator\Profile\LetterCodeProfile;
@@ -23,41 +24,43 @@ use IEXExchanger\Authenticator\Secret\SharedSecret;
 use JsonSerializable;
 
 /**
- * Represent a complete enrollment after profile, label and key validation.
+ * A pending device registration with matching manual and QR representations.
  *
- * A standard account has a display name and an optional issuer. Scan registrations use a service ID
- * instead. The canonical URI and the manual key refer to the same credential. Creating this object
- * never enables an account or confirms possession of a device.
+ * Issuance and import converge here. An ordinary account exposes a normalized
+ * name and optional issuer. A Scan credential exposes its exact service ID.
+ * Only HOTP carries an initial counter. The host confirms possession separately
+ * before associating the registration with an authenticated account.
  */
 final readonly class Enrollment implements JsonSerializable
 {
     use RedactsSensitiveData;
 
-    public EnrollmentUri $uri;
     public ?string $issuer;
     public ?string $accountName;
     public ?string $serviceId;
     public ?string $searchDomain;
+    public EnrollmentUri $uri;
 
     /**
-     * Validate the relationship between profile, key, label and counter before encoding the URI.
+     * Validate the credential, moving factor and identity before deriving the setup URI.
      *
-     * Both fresh issuance and import pass through these checks. This keeps the returned fields and the
-     * URI consistent when the caller imports an existing registration.
+     * The profile is already selected by the issuing resource or import policy.
+     * Optional domain metadata affects local search only. It cannot substitute
+     * for the issuer or change a service identifier.
      *
-     * @internal Use a credential module or EnrollmentUriParser to obtain a registration.
+     * @internal Obtain a registration through a credential resource or the enrollment link reader.
      *
-     * @param TotpProfile|HotpProfile|MixedCodeProfile|LetterCodeProfile|ChallengeProfile $profile Credential settings.
-     * @param SharedSecret $secret Freshly issued or imported key.
-     * @param string|null $issuer Optional service label. Scan forbids an issuer.
-     * @param string $label Account name without a prefix, or the exact Scan service identifier.
-     * @param int|null $initialCounter First HOTP position. Other profiles must omit the counter.
-     * @param string|null $searchDomain Optional hostname, never a service identity or an AutoFill grant.
+     * @param TotpProfile|HotpProfile|MixedCodeProfile|LetterCodeProfile|ChallengeProfile $profile Effective policy.
+     * @param SharedSecret $secret Binary credential generated for this device or restored from a link.
+     * @param string|null $issuer Service label for an account, absent for a Scan registration.
+     * @param string $label Account name without a prefix, or the exact service ID for Scan.
+     * @param int|null $initialCounter First HOTP position, including zero, or null for other protocols.
+     * @param string|null $searchDomain Optional hostname for local account search.
      *
-     * @throws InvalidEnrollmentException If the supplied fields do not describe a supported registration.
-     * @throws InvalidCounterException If the HOTP position is negative.
-     * @throws CounterExhaustedException If the initial position has no representable successor.
-     * @throws InvalidSecretException If the profile requires a different key size.
+     * @throws InvalidEnrollmentException If identity, domain, counter presence or URI size is invalid.
+     * @throws InvalidSecretException If the key does not satisfy the profile's byte policy.
+     * @throws InvalidCounterException If the starting counter is negative.
+     * @throws CounterExhaustedException If the starting counter has no representable successor.
      */
     public function __construct(
         public TotpProfile|HotpProfile|MixedCodeProfile|LetterCodeProfile|ChallengeProfile $profile,
@@ -67,21 +70,25 @@ final readonly class Enrollment implements JsonSerializable
         public ?int $initialCounter = null,
         #[\SensitiveParameter] ?string $searchDomain = null,
     ) {
-        if ($profile instanceof HotpProfile) {
-            if ($initialCounter === null) {
-                throw new InvalidEnrollmentException('HOTP requires an initial counter.');
-            }
-
-            CounterMatcher::assertConsumable($initialCounter);
-        } elseif ($initialCounter !== null) {
-            throw new InvalidEnrollmentException('Only HOTP accepts an initial counter.');
-        }
-
         SecretLengthPolicy::validateForProfile($secret, $profile);
 
+        $usesCounter = $profile instanceof HotpProfile;
+
+        if ($usesCounter && $initialCounter === null) {
+            throw new InvalidEnrollmentException('HOTP requires an initial counter.');
+        }
+
+        if ($initialCounter !== null) {
+            if (!$usesCounter) {
+                throw new InvalidEnrollmentException('Only HOTP accepts an initial counter.');
+            }
+
+            CounterRange::assertConsumable($initialCounter);
+        }
+
         if ($profile === ChallengeProfile::ScanV1) {
-            if ($issuer !== null || !ScanPayloadCodec::isIdentifier($label)) {
-                throw new InvalidEnrollmentException('Scan requires an exact service identifier without issuer.');
+            if ($issuer !== null || !ScanRules::isIdentifier($label)) {
+                throw new InvalidEnrollmentException('Scan requires a service identifier without an issuer.');
             }
 
             $this->issuer = null;
@@ -93,7 +100,7 @@ final readonly class Enrollment implements JsonSerializable
             $this->serviceId = null;
         }
 
-        $this->searchDomain = $searchDomain === null ? null : LabelNormalizer::searchDomain($searchDomain);
-        $this->uri = EnrollmentUriEncoder::encode($this);
+        $this->searchDomain = $searchDomain === null ? null : SearchDomain::normalize($searchDomain);
+        $this->uri = LinkCodec::write($this);
     }
 }

@@ -12,75 +12,115 @@ use IEXExchanger\Authenticator\Enrollment\EnrollmentUri;
 use IEXExchanger\Authenticator\Exception\QrCapacityExceededException;
 use IEXExchanger\Authenticator\Exception\QrRendererUnavailableException;
 use IEXExchanger\Authenticator\Exception\QrRenderingException;
+use IEXExchanger\Authenticator\Internal\Qr\QrCapacity;
 use Throwable;
 
 /**
- * Render a complete registration or operation QR code using an optional local GD backend.
+ * Convert an issued registration or challenge into an in-memory PNG with the optional GD backend.
  *
- * The matrix is scaled by an integer number of pixels per module. A four-module quiet zone keeps the
- * outer patterns separate from surrounding content.
+ * The renderer has no constructor dependencies. Backend discovery happens only when a caller
+ * requests an image, allowing verification-only clients to run without the encoder and GD.
+ * The complete payload is handed to one local encoder invocation and never cached here.
  */
 final readonly class LocalPngRenderer implements QrCodeRenderer
 {
-    // A version 40 QR at level M holds up to 2,331 bytes in one segment without ECI.
-    private const int MAX_BYTES = 2331;
-    private const int MARGIN = 4;
-    private const int MODULE_PIXELS = 6;
+    private const int QUIET_ZONE_MODULES = 4;
+    private const int PIXELS_PER_MODULE = 6;
+    private const string PNG_HEADER = "\x89PNG\r\n\x1a\n";
+    private const string PNG_END = "\x00\x00\x00\x00IEND\xae\x42\x60\x82";
 
     /**
-     * Encode the canonical ASCII payload as a single byte segment with error correction level M.
+     * Render an exact payload after checking the shared single-symbol capacity.
      *
-     * The encoder and GD are loaded only for this operation. A rendering failure leaves the caller's
-     * output buffers intact and omits third-party diagnostics that might contain input data.
+     * The returned PNG contains the same information as the original setup link or
+     * operation. Display it only to the intended user and prevent caching in the host.
      *
-     * @param EnrollmentUri|ScanChallenge $payload The complete link or operation to encode.
+     * @param EnrollmentUri|ScanChallenge $payload Complete ASCII message prepared by the SDK.
      *
-     * @return string PNG bytes held in memory. Protect them like the original payload.
+     * @return string Binary PNG with a four-module white border on every side.
      *
-     * @throws QrRendererUnavailableException If the optional encoder or a required extension is missing.
-     * @throws QrCapacityExceededException If the entire payload cannot fit at the selected correction level.
-     * @throws QrRenderingException If matrix construction or PNG rendering fails.
+     * @throws QrCapacityExceededException If the payload is too large for one level M symbol.
+     * @throws QrRendererUnavailableException If the encoder or required image functions are unavailable.
+     * @throws QrRenderingException If encoding fails or the backend returns an incomplete PNG.
      */
     public function renderPng(#[\SensitiveParameter] EnrollmentUri|ScanChallenge $payload): string
     {
-        $data = $payload instanceof EnrollmentUri ? $payload->reveal() : $payload->revealPayload();
+        $bytes = match (true) {
+            $payload instanceof EnrollmentUri => $payload->reveal(),
+            $payload instanceof ScanChallenge => $payload->revealPayload(),
+        };
 
-        if (strlen($data) > self::MAX_BYTES) {
+        if (strlen($bytes) > QrCapacity::MAX_BYTES) {
             throw new QrCapacityExceededException('The complete payload does not fit in a QR code.');
         }
 
+        self::requireBackend();
+        $png = self::encode($bytes);
+
+        if (!str_starts_with($png, self::PNG_HEADER) || !str_ends_with($png, self::PNG_END)) {
+            throw new QrRenderingException('The local renderer did not produce a complete PNG.');
+        }
+
+        return $png;
+    }
+
+    /**
+     * Resolve package and extension requirements at the point where image support is needed.
+     *
+     * Check the exported PNG function separately because GD builds can differ in format
+     * support. The encoder also relies on Ctype and Iconv for its byte-mode preparation.
+     *
+     * @return void Returns normally once the local backend can be invoked.
+     *
+     * @throws QrRendererUnavailableException If an optional package or extension is missing.
+     */
+    private static function requireBackend(): void
+    {
         if (!class_exists(Encoder::class) || !class_exists(GDLibRenderer::class)) {
             throw new QrRendererUnavailableException('Install bacon/bacon-qr-code ^3.1 to render PNG images.');
         }
 
-        $hasPngSupport = extension_loaded('gd') && function_exists('imagepng');
-
-        if (!$hasPngSupport || !extension_loaded('iconv') || !extension_loaded('ctype')) {
-            throw new QrRendererUnavailableException('The PNG renderer requires GD with PNG, Iconv and Ctype.');
+        if (!extension_loaded('gd') || !function_exists('imagepng')) {
+            throw new QrRendererUnavailableException('The local renderer requires GD with PNG support.');
         }
 
-        $initialLevel = ob_get_level();
+        if (!extension_loaded('iconv') || !extension_loaded('ctype')) {
+            throw new QrRendererUnavailableException('The local QR encoder requires Iconv and Ctype.');
+        }
+    }
+
+    /**
+     * Isolate third-party encoding and preserve every output buffer owned by the caller.
+     *
+     * An integral scale keeps the module edges aligned to physical pixels. GD writes
+     * through a private output buffer. If rendering fails, remove only buffers opened
+     * by this invocation and discard backend diagnostics that may include input data.
+     *
+     * @param string $bytes Complete payload that has passed the level M byte budget.
+     *
+     * @return string Bytes produced by the local PNG encoder.
+     *
+     * @throws QrRenderingException If the backend fails or leaves a buffer that cannot be closed.
+     */
+    private static function encode(#[\SensitiveParameter] string $bytes): string
+    {
+        $callerBufferDepth = ob_get_level();
 
         try {
-            $qrCode = Encoder::encode($data, ErrorCorrectionLevel::M());
-            $width = $qrCode->getMatrix()->getWidth() + 2 * self::MARGIN;
-            $renderer = new GDLibRenderer($width * self::MODULE_PIXELS, self::MARGIN);
-            $png = $renderer->render($qrCode);
+            $symbol = Encoder::encode($bytes, ErrorCorrectionLevel::M());
+            $modules = $symbol->getMatrix()->getWidth() + 2 * self::QUIET_ZONE_MODULES;
+            $pixels = $modules * self::PIXELS_PER_MODULE;
+            $backend = new GDLibRenderer($pixels, self::QUIET_ZONE_MODULES);
+
+            return $backend->render($symbol);
         } catch (Throwable) {
             throw new QrRenderingException('Local QR rendering failed.');
         } finally {
-            // A failed GD call may leave its own buffer open. Preserve all caller-owned buffers.
-            while (ob_get_level() > $initialLevel) {
+            while (ob_get_level() > $callerBufferDepth) {
                 if (!ob_end_clean()) {
-                    throw new QrRenderingException('Unable to close the QR output buffer.');
+                    throw new QrRenderingException('The local QR output buffer could not be closed.');
                 }
             }
         }
-
-        if (!str_starts_with($png, "\x89PNG\r\n\x1a\n")) {
-            throw new QrRenderingException('The renderer returned an invalid PNG.');
-        }
-
-        return $png;
     }
 }

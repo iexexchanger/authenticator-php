@@ -22,6 +22,9 @@ final readonly class TotpProfile
     /**
      * Validate the issuer settings before a module can calculate or provision codes.
      *
+     * The period is an unsigned 32-bit count of seconds on the device.
+     * A stricter key rule is valid only for the exact iEX wire parameters.
+     *
      * @param HmacAlgorithm $algorithm Digest used to authenticate each time step.
      * @param int $digits Decimal output width, including leading zeros.
      * @param int $periodSeconds Duration of each interval, measured from Unix epoch zero.
@@ -81,6 +84,9 @@ final readonly class TotpProfile
     /**
      * Define the complete iEX enrollment policy in one place for issuance and strict import.
      *
+     * Select this preset only for a credential originally issued with the iEX
+     * key rule. The same SHA-256 settings also occur in ordinary TOTP links.
+     *
      * @return self A 30-second SHA-256 profile with eight digits and an exact key length.
      */
     public static function iex(): self
@@ -91,5 +97,18 @@ final readonly class TotpProfile
             periodSeconds: self::DEFAULT_PERIOD_SECONDS,
             requiresIexKey: true,
         );
+    }
+
+    /**
+     * Size a new key for this profile before any Base32 encoding.
+     *
+     * Imported standard keys preserve their original length. The iEX preset
+     * additionally enforces the issuance length when using an existing key.
+     *
+     * @return 20|32|64 Number of independent random bytes for the selected digest.
+     */
+    public function secretBytes(): int
+    {
+        return $this->algorithm->secretBytes();
     }
 }

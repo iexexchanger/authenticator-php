@@ -8,23 +8,26 @@ use IEXExchanger\Authenticator\Exception\CodeGenerationException;
 use Random\RandomException;
 
 /**
- * Obtain independent key material, recovery values and operation nonces from PHP's secure source.
+ * Isolate operating-system randomness at credential and challenge issuance.
  *
- * Randomness is confined to issuance. Repeating a calculation with the same inputs must remain
- * deterministic.
+ * Profiles select the required byte count. A verifier always uses previously
+ * issued material and an explicit moving factor, so it never needs this source.
  *
  * @internal
  */
 final class RandomBytes
 {
     /**
-     * Request the entire byte sequence in one operation and fail if the system cannot supply it.
+     * Obtain the complete requested sequence in a single call to the PHP runtime.
      *
-     * @param positive-int $length Number of random bytes required by the selected format.
+     * Surface failure through the SDK's issuance exception. A partial result,
+     * a fallback seed or retry with a different size would change the protocol.
      *
-     * @return string Exactly the requested number of binary bytes.
+     * @param positive-int $length Byte count fixed by the issuing profile or protocol envelope.
      *
-     * @throws CodeGenerationException If the system random source is unavailable.
+     * @return string Independent binary material of exactly the requested length.
+     *
+     * @throws CodeGenerationException If the operating system cannot supply secure random bytes.
      */
     public static function generate(int $length): string
     {

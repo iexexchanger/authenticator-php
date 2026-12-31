@@ -7,28 +7,40 @@ namespace IEXExchanger\Authenticator\Verification;
 use IEXExchanger\Authenticator\Exception\InvalidProfileException;
 
 /**
- * Bound clock skew independently in each direction around the current time step.
+ * Define the amount of clock skew the service accepts around a trusted timestamp.
  *
- * Both values count additional intervals. For a 30-second profile, one past step admits the
- * immediately preceding interval without allowing codes from the future.
+ * The current interval is always included. With a 30-second profile and one
+ * past step, a verification at second 60 can consider steps 1 and 2. The
+ * default checks step 2 alone. The same settings also apply to text profiles.
+ *
+ * Every additional position expands the set of eligible values. Configure
+ * drift from service policy and continue to enforce attempt limits and replay
+ * checks for the credential.
+ *
+ * @see TimeBasedCodeVerifier::verify()
  */
 final readonly class TimeStepWindow
 {
+    private const int MAX_STEPS_PER_DIRECTION = 2;
+
     /**
-     * Set the inclusive search limits in whole steps of the selected profile.
+     * Validate both directions independently before a verification attempt.
      *
-     * @param int $pastSteps Earlier intervals to consider, from zero to two.
-     * @param int $futureSteps Later intervals to consider, from zero to two.
+     * Both parameters count complete intervals. The verifier clips the resulting
+     * range at the Unix epoch and the last representable expiration second.
      *
-     * @throws InvalidProfileException If either limit exceeds two steps or is negative.
+     * @param int $pastSteps Number of earlier intervals to include, from zero to two.
+     * @param int $futureSteps Number of later intervals to include, from zero to two.
+     *
+     * @throws InvalidProfileException If either direction falls outside the supported range.
      */
     public function __construct(public int $pastSteps = 0, public int $futureSteps = 0)
     {
-        if ($pastSteps < 0 || $pastSteps > 2) {
+        if ($pastSteps < 0 || $pastSteps > self::MAX_STEPS_PER_DIRECTION) {
             throw new InvalidProfileException('The past window must be between 0 and 2 steps.');
         }
 
-        if ($futureSteps < 0 || $futureSteps > 2) {
+        if ($futureSteps < 0 || $futureSteps > self::MAX_STEPS_PER_DIRECTION) {
             throw new InvalidProfileException('The future window must be between 0 and 2 steps.');
         }
     }

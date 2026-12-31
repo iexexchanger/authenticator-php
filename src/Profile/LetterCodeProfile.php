@@ -26,4 +26,17 @@ final readonly class LetterCodeProfile
     {
         CodeWidth::assertSupported($length);
     }
+
+    /**
+     * Apply the fixed letters-v1 key length to both issuance and import.
+     *
+     * Display width affects the authenticated message. A shorter value on
+     * screen still uses the entire original SHA-256 key.
+     *
+     * @return 32 Required length in raw bytes before Base32 conversion.
+     */
+    public function secretBytes(): int
+    {
+        return 32;
+    }
 }
