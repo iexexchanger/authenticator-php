@@ -21,7 +21,7 @@ jobs:
           git ls-files --cached --ignored --exclude-standard
           test -z "$(git ls-files --cached --ignored --exclude-standard)"
 
-      - uses: shivammathur/setup-php@e8d43d139fbfbe401c32ef3a3a32e14075f20122
+      - uses: shivammathur/setup-php@b717984ba0f5120de7a16b03420b64848c533823
         with:
           php-version: '8.5'
           extensions: intl, sodium, gd, ctype, iconv, dom, mbstring, phar, xml, xmlwriter, zip
